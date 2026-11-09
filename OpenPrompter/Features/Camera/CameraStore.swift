@@ -29,7 +29,9 @@ import Observation
 import os
 
 #if canImport(UIKit)
+#if canImport(UIKit)
 import UIKit
+#endif
 #endif
 
 #if DEBUG
@@ -653,7 +655,9 @@ final class CameraStore {
         // Set sessionPreset = .inputPriority BEFORE writing activeFormat.
         // Named presets (.high, .hd1920x1080, etc.) silently win over
         // explicit format assignments at commitConfiguration time.
+        #if os(iOS)
         session.sessionPreset = .inputPriority
+        #endif
 
         // Resolve the user's fps target and aspect-shape choice, then run
         // the tiered selection. Shape defaults to `.wide` (16:9) for fresh
@@ -685,12 +689,16 @@ final class CameraStore {
             // declared aspect) when the format supports it. On iPhone 17
             // family front camera this is what gives us the full square
             // sensor readout (true open gate).
+            #if os(iOS)
             if #available(iOS 26.0, *), let aspect = choice.dynamicAspect {
                 device.setDynamicAspectRatio(aspect, completionHandler: nil)
                 _requestedDynamicAspectRaw = aspect.rawValue
             } else {
                 _requestedDynamicAspectRaw = nil
             }
+            #else
+            _requestedDynamicAspectRaw = nil
+            #endif
 
             // Pin the framerate while we're inside lockForConfiguration —
             // we already verified the chosen format supports `fps` in
@@ -830,11 +838,19 @@ final class CameraStore {
     /// format with `supportedDynamicAspectRatios` populated (iOS 26+) — that's
     /// the indicator that this hardware can do dynamic 1×1. Otherwise we
     /// prefer wide-angle (the historic default), then ultra-wide.
+    #if os(iOS)
+    nonisolated private static let frontCameraDeviceTypes: [AVCaptureDevice.DeviceType] =
+        [.builtInWideAngleCamera, .builtInUltraWideCamera]
+    #else
+    nonisolated private static let frontCameraDeviceTypes: [AVCaptureDevice.DeviceType] =
+        [.builtInWideAngleCamera]
+    #endif
+
     nonisolated static func selectFrontCameraDevice() -> AVCaptureDevice? {
         // Build a discovery session probing both device types so iPhone 17's
         // ultra-wide square sensor is visible alongside the legacy wide-angle.
         let discovery = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera],
+            deviceTypes: Self.frontCameraDeviceTypes,
             mediaType: .video,
             position: .front
         )
@@ -843,6 +859,7 @@ final class CameraStore {
 
         // iOS 26+: prefer the device that exposes dynamic-aspect formats —
         // that's the iPhone 17 square sensor pathway.
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             let dynamicRich = candidates
                 .map { device -> (device: AVCaptureDevice, count: Int) in
@@ -857,6 +874,7 @@ final class CameraStore {
                 return pick.device
             }
         }
+        #endif
 
         // Fallback ordering: wide-angle first (historic default), then
         // ultra-wide. On iPhone 17 with iOS < 26 this lands on wide-angle
@@ -924,9 +942,11 @@ final class CameraStore {
             (min: range.minFrameRate, max: range.maxFrameRate)
         }
         var dynamicRatios: [String] = []
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             dynamicRatios = format.supportedDynamicAspectRatios.map { $0.rawValue }
         }
+        #endif
         return (
             format,
             FormatDescriptor(
@@ -947,6 +967,7 @@ final class CameraStore {
     /// declare dynamic-aspect support).
     struct OpenGateChoice {
         let format: AVCaptureDevice.Format
+        #if os(iOS)
         @available(iOS 26.0, *)
         var dynamicAspect: AVCaptureDevice.AspectRatio? {
             get {
@@ -954,13 +975,16 @@ final class CameraStore {
                 return AVCaptureDevice.AspectRatio(rawValue: raw)
             }
         }
+        #endif
         fileprivate let _dynamicAspectRaw: String?
 
+        #if os(iOS)
         @available(iOS 26.0, *)
         init(format: AVCaptureDevice.Format, dynamicAspect: AVCaptureDevice.AspectRatio?) {
             self.format = format
             self._dynamicAspectRaw = dynamicAspect?.rawValue
         }
+        #endif
 
         init(format: AVCaptureDevice.Format, dynamicAspectRaw: String?) {
             self.format = format
@@ -1186,6 +1210,7 @@ final class CameraStore {
         // openGate / 4:3 (classic) / 16:9 (wide) work everywhere.
         var supported: Set<RecordingAspect> = [.openGate, .classic, .wide]
 
+        #if os(iOS)
         guard #available(iOS 26.0, *) else {
             return supported
         }
@@ -1198,6 +1223,7 @@ final class CameraStore {
             device.formats.flatMap { $0.supportedDynamicAspectRatios.map { $0.rawValue } }
         )
         if declared.contains("AVCaptureAspectRatio1x1")  { supported.insert(.square) }
+        #endif
         return supported
     }
 

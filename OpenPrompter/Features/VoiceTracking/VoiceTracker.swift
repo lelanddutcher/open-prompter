@@ -364,7 +364,7 @@ final class VoiceTracker {
         // Backend choice is the ONE version branch in the whole feature:
         // iOS 26 SpeechAnalyzer when available AND the Labs pref is on;
         // otherwise the shipped SFSpeechRecognizer path.
-        if #available(iOS 26, *), Prefs.voiceUseSpeechAnalyzer {
+        if #available(iOS 26, macOS 26, *), Prefs.voiceUseSpeechAnalyzer {
             let analyzer = SpeechAnalyzerBackend()
             // The analyzer's availability is only knowable asynchronously
             // (§6.2), so a synchronous `true` means "committed to trying".

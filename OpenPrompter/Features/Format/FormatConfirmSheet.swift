@@ -33,13 +33,13 @@ struct FormatConfirmSheet: View {
                 }
             }
             .navigationTitle("apply formatting?")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .leadingBar) {
                     Button("Discard", role: .cancel) { onDiscard() }
                         .foregroundStyle(Theme.fg)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingBar) {
                     Button {
                         onApply()
                     } label: {

@@ -17,7 +17,7 @@ extension View {
     /// the glass reacts to touch.
     @ViewBuilder
     func glassSurface<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = true) -> some View {
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, macOS 26.0, *) {
             self.glassEffect(opLiquidGlass(tint: tint, interactive: interactive), in: shape)
         } else {
             self
@@ -27,7 +27,7 @@ extension View {
     }
 }
 
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 private func opLiquidGlass(tint: Color?, interactive: Bool) -> Glass {
     var glass: Glass = .regular
     if let tint { glass = glass.tint(tint) }

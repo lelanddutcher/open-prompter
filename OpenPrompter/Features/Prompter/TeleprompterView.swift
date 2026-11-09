@@ -845,12 +845,12 @@ struct TeleprompterView: View {
             // app can have, and it was unhandled anywhere until 3.2. Scoped to
             // the prompter (not the whole app) and cleared in `.onDisappear`,
             // so the library and Settings sleep normally.
-            UIApplication.shared.isIdleTimerDisabled = true
+            DisplaySleep.setPrevented(true)
         }
         .onDisappear {
             // Let the screen sleep again once we leave the prompter. Paired
             // with the enable in `.onAppear` — see the note there.
-            UIApplication.shared.isIdleTimerDisabled = false
+            DisplaySleep.setPrevented(false)
             mediaSource?.stop()
             gcKeyboardSource?.stop()
             gcMouseSource?.stop()
@@ -866,7 +866,7 @@ struct TeleprompterView: View {
             appState.voiceTracker.stop()
             appState.audioRouteMonitor.stop()
         }
-        .statusBarHidden()
+        .hiddenStatusBar()
         // The teleprompter reading view is ALWAYS dark, regardless of the
         // user's appearance preference. A bright screen behind teleprompter
         // glass creates glare and washes the reflection. The Settings

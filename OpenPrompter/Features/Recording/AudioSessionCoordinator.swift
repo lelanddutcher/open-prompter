@@ -52,6 +52,7 @@ enum AudioSessionRole: Int, CaseIterable, Sendable {
 /// small value type so the coordinator can compare and apply without knowing
 /// which subsystem asked.
 struct AudioSessionConfiguration: Equatable, Sendable {
+    #if os(iOS)
     let category: AVAudioSession.Category
     let mode: AVAudioSession.Mode
     let options: AVAudioSession.CategoryOptions
@@ -71,6 +72,14 @@ struct AudioSessionConfiguration: Equatable, Sendable {
         mode: .default,
         options: [.mixWithOthers]
     )
+    #else
+    /// macOS has no shared audio session to configure. The roles still
+    /// arbitrate, so each configuration is only a tag.
+    let name: String
+
+    static let capture = AudioSessionConfiguration(name: "capture")
+    static let ambientObservation = AudioSessionConfiguration(name: "ambientObservation")
+    #endif
 }
 
 /// Coordinates the single shared `AVAudioSession`. `@MainActor` because all
@@ -209,6 +218,7 @@ final class AudioSessionCoordinator {
     /// in suppressed / test mode.
     private func apply(_ config: AudioSessionConfiguration) -> Error? {
         guard !suppressSessionWork else { return nil }
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(config.category, mode: config.mode, options: config.options)
@@ -217,6 +227,9 @@ final class AudioSessionCoordinator {
         } catch {
             return error
         }
+        #else
+        return nil
+        #endif
     }
 
     /// Invoke every registered re-arm handler on the main actor.
@@ -236,6 +249,7 @@ final class AudioSessionCoordinator {
         guard !notificationsRegistered, !suppressSessionWork else { return }
         notificationsRegistered = true
 
+        #if os(iOS)
         let center = NotificationCenter.default
         let session = AVAudioSession.sharedInstance()
 
@@ -268,8 +282,10 @@ final class AudioSessionCoordinator {
                 self?.handleSessionDisruption()
             }
         }
+        #endif
     }
 
+    #if os(iOS)
     /// On interruption end, re-apply + re-arm. On interruption begin we do
     /// nothing — iOS has taken the session and there's nothing to re-arm until
     /// it comes back.
@@ -282,6 +298,7 @@ final class AudioSessionCoordinator {
             handleSessionDisruption()
         }
     }
+    #endif
 
     /// Re-establish the winning configuration on the live session and re-arm
     /// subscribers unconditionally — the observer they hold is presumed dead

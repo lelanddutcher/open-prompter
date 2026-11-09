@@ -12,10 +12,14 @@
 //  setting view greys out the other two rows.
 //
 
+#if os(iOS) // ActivityKit: Live Activities are iOS-only
 import ActivityKit
+#endif
 import Foundation
 #if canImport(UIKit)
+#if canImport(UIKit)
 import UIKit
+#endif
 #endif
 
 enum RecordingIndicatorPref: String, CaseIterable, Codable, Hashable, Sendable {
@@ -53,9 +57,11 @@ enum RecordingIndicatorPref: String, CaseIterable, Codable, Hashable, Sendable {
     static var deviceSupportsLiveActivity: Bool {
         // ActivityKit explicitly tells us if activities are usable on this
         // device + user-settings combination. This is the canonical signal.
+        #if os(iOS)
         if #available(iOS 16.2, *) {
             return ActivityAuthorizationInfo().areActivitiesEnabled
         }
+        #endif
         return false
     }
 

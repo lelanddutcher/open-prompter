@@ -54,9 +54,11 @@ import Foundation
 import Observation
 import os
 import Photos
+#if canImport(UIKit)
 import UIKit
+#endif
 
-#if canImport(ActivityKit)
+#if os(iOS) // ActivityKit: Live Activities are iOS-only
 import ActivityKit
 #endif
 
@@ -275,7 +277,7 @@ final class RecordingSession {
 
     /// Live Activity handle for the in-flight recording, if any. Held
     /// strongly through the recording phase; ended on stop or failure.
-    #if canImport(ActivityKit)
+    #if os(iOS) // ActivityKit: Live Activities are iOS-only
     @available(iOS 16.2, *)
     private var liveActivityRef: LiveActivityHandle? {
         get { _liveActivityRef as? LiveActivityHandle }
@@ -638,11 +640,13 @@ final class RecordingSession {
         // level mutations are exempt from begin/commit brackets — they
         // don't reshape the connection graph, so they don't reset the
         // dynamic aspect. Safe to do here.
+        #if os(iOS)
         if let connection = videoOut.connection(with: .video) {
             if connection.isVideoStabilizationSupported {
                 connection.preferredVideoStabilizationMode = stabilization.avMode
             }
         }
+        #endif
 
         // Audio path: install the persistent audio router IF not already
         // installed. Voice tracking needs audio whether or not a recording
@@ -756,12 +760,16 @@ final class RecordingSession {
             .first { $0.device.hasMediaType(.video) })?.device {
             let af = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
             activeDims = (Int(af.width), Int(af.height))
+            #if os(iOS)
             if #available(iOS 26.0, *) {
                 let dyn = device.dynamicDimensions
                 dynamicDims = (Int(dyn.width), Int(dyn.height))
             } else {
                 dynamicDims = (0, 0)
             }
+            #else
+            dynamicDims = (0, 0)
+            #endif
         } else {
             activeDims = (0, 0)
             dynamicDims = (0, 0)
@@ -1753,12 +1761,14 @@ final class RecordingSession {
         }
 
         // Step 1: iOS 26+ dynamicDimensions when populated.
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             let dyn = device.dynamicDimensions
             if dyn.width > 0 && dyn.height > 0 {
                 return (Int(dyn.width), Int(dyn.height))
             }
         }
+        #endif
 
         let nativeDims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
         let nativeW = Int(nativeDims.width)
@@ -1829,7 +1839,7 @@ final class RecordingSession {
     private func startLiveActivityIfNeeded(phase: RecordingPhase) {
         let pref = RecordingIndicatorPref(rawValue: Prefs.recordingIndicator) ?? .both
         guard pref.showsLiveActivity else { return }
-        #if canImport(ActivityKit)
+        #if os(iOS) // ActivityKit: Live Activities are iOS-only
         if #available(iOS 16.2, *) {
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             // Already running? Just update.
@@ -1855,7 +1865,7 @@ final class RecordingSession {
     }
 
     private func updateLiveActivity(phase: RecordingPhase) {
-        #if canImport(ActivityKit)
+        #if os(iOS) // ActivityKit: Live Activities are iOS-only
         if #available(iOS 16.2, *) {
             guard let handle = liveActivityRef else { return }
             let new = liveActivityState(for: phase)
@@ -1876,6 +1886,7 @@ final class RecordingSession {
     /// and the widget renders it via `Text(date, style: .timer)` so we
     /// don't need per-second `Activity.update` pushes — phase transitions
     /// are the only updates we send.
+    #if os(iOS) // ActivityKit: Live Activities are iOS-only
     private func liveActivityState(for phase: RecordingPhase) -> PrompterRecordingAttributes.PrompterRecordingState {
         switch phase {
         case .countdown(let remaining):
@@ -1901,9 +1912,10 @@ final class RecordingSession {
             )
         }
     }
+    #endif
 
     private func endLiveActivityIfAny() async {
-        #if canImport(ActivityKit)
+        #if os(iOS) // ActivityKit: Live Activities are iOS-only
         if #available(iOS 16.2, *) {
             guard let handle = liveActivityRef else { return }
             let final = PrompterRecordingAttributes.PrompterRecordingState(
@@ -1980,7 +1992,7 @@ fileprivate final class SampleBufferRouter:
 
 // MARK: - Live Activity wrapper
 
-#if canImport(ActivityKit)
+#if os(iOS) // ActivityKit: Live Activities are iOS-only
 @available(iOS 16.2, *)
 private struct LiveActivityHandle {
     let activity: Activity<PrompterRecordingAttributes>

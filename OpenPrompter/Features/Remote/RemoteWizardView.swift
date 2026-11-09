@@ -266,18 +266,18 @@ struct RemoteWizardView: View {
                 }
             }
             .navigationTitle("learn your remote")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .leadingBar) {
                     Button("cancel") { isPresented = false }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingBar) {
                     Button(model.isLastStep ? "done" : "skip") {
                         model.skip()
                         finishIfNeeded()
                     }
                 }
-                ToolbarItem(placement: .bottomBar) {
+                ToolbarItem(placement: .bottomBarCompat) {
                     Button {
                         // The button is disabled unless a key is captured, so
                         // this always commits a real binding — give a tap.

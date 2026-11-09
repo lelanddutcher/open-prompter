@@ -18,7 +18,9 @@
 
 import SwiftUI
 #if canImport(UIKit)
+#if canImport(UIKit)
 import UIKit
+#endif
 #endif
 
 struct OpenPrompterLogo: View {

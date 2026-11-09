@@ -16,7 +16,11 @@
 //
 
 import StoreKit
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 @MainActor
 enum ReviewPromptController {
@@ -28,9 +32,14 @@ enum ReviewPromptController {
     static func requestReviewIfAppropriate(counter: ReviewPromptCounter) {
         let appVersion = currentAppVersion()
         guard counter.shouldRequestReview(appVersion: appVersion) else { return }
+        #if os(iOS)
         guard let scene = activeWindowScene() else { return }
 
         SKStoreReviewController.requestReview(in: scene)
+        #else
+        guard let controller = NSApp.keyWindow?.contentViewController else { return }
+        AppStore.requestReview(in: controller)
+        #endif
         counter.markPrompted(forAppVersion: appVersion)
     }
 
@@ -48,9 +57,11 @@ enum ReviewPromptController {
     /// foreground (e.g. the app is being terminated) — the caller's
     /// `guard` short-circuits and the prompt is skipped, which is the
     /// safe behavior anyway.
+    #if os(iOS)
     private static func activeWindowScene() -> UIWindowScene? {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
     }
+    #endif
 }

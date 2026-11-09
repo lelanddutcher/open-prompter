@@ -30,6 +30,7 @@ enum RecordingStabilization: String, CaseIterable, Codable, Hashable, Sendable {
     /// connection is asked to use `preferredVideoStabilizationMode`, and
     /// AVFoundation falls back to a less-intensive mode if the device
     /// cannot support the requested level.
+    #if os(iOS)
     var avMode: AVCaptureVideoStabilizationMode {
         switch self {
         case .off:       return .off
@@ -49,4 +50,5 @@ enum RecordingStabilization: String, CaseIterable, Codable, Hashable, Sendable {
             return .cinematic
         }
     }
+    #endif
 }

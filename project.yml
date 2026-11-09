@@ -3,6 +3,9 @@ options:
   bundleIdPrefix: app.openprompter
   deploymentTarget:
     iOS: "17.0"
+    # macOS 14 is the floor for the Observation framework (`@Observable`),
+    # matching iOS 17 on the phone side.
+    macOS: "14.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
   xcodeVersion: "16.0"
@@ -34,11 +37,15 @@ packages:
 targets:
   OpenPrompter:
     type: application
-    platform: iOS
+    # One target, one App Store listing (universal purchase). macOS is a
+    # native destination of this same target, not a separate app and not
+    # Catalyst. Mac-only code sits behind `#if os(macOS)`.
+    supportedDestinations: [iOS, macOS]
     sources:
       - path: OpenPrompter
         excludes:
           - OpenPrompter.entitlements
+          - OpenPrompter-macOS.entitlements
           - Resources/Info.plist
           - Resources/PrivacyInfo.xcprivacy
       # Icon Composer app icon (Liquid Glass, iOS 26/27). `type: file` keeps
@@ -147,6 +154,8 @@ targets:
         # on Apple Silicon Macs as a "Designed for iPad" app.
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: OpenPrompter/OpenPrompter.entitlements
+        # The Mac App Store requires the App Sandbox; iOS rejects its keys.
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": OpenPrompter/OpenPrompter-macOS.entitlements
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
@@ -163,7 +172,9 @@ targets:
         product: Collections
       # Live Activity widget extension. XcodeGen embeds this into the main
       # app bundle when `embed: true` (the default for app-extension types).
+      # ActivityKit is iOS-only, so the Mac build does not embed it.
       - target: OpenPrompterLiveActivity
+        destinationFilters: [iOS]
 
   # Widget Extension target hosting the Live Activity for the recording
   # feature. Shares `PrompterRecordingAttributes.swift` with the main app
@@ -198,7 +209,10 @@ targets:
 
   OpenPrompterTests:
     type: bundle.unit-test
-    platform: iOS
+    # Same destination style as the app target. A single-platform test
+    # bundle hosted by a multi-destination app fails xcodebuild's test-host
+    # lookup ("Could not find test host").
+    supportedDestinations: [iOS]
     sources:
       - path: OpenPrompterTests
     settings:

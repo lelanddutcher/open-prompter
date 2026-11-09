@@ -29,7 +29,9 @@
 
 import AVFoundation
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 import os
 
 #if DEBUG
@@ -41,6 +43,7 @@ fileprivate let behindLog = Logger(
 )
 #endif
 
+#if os(iOS)
 /// UIView subclass whose backing layer is an `AVCaptureVideoPreviewLayer`.
 /// The `+layerClass` override is the standard pattern documented by Apple;
 /// it lets `view.layer` cast losslessly to the preview layer type.
@@ -347,3 +350,53 @@ struct CameraPreview: UIViewRepresentable {
         view.applyOrientationDependentRotation()
     }
 }
+#else
+import AppKit
+
+/// macOS preview. A Mac camera (built-in, external, or Continuity Camera)
+/// delivers upright frames, so none of the iPhone sensor-rotation work above
+/// applies: no rotation coordinator, no dynamic-aspect KVO. The signature
+/// matches the iOS representable so call sites stay shared.
+struct CameraPreview: NSViewRepresentable {
+    let session: AVCaptureSession
+    var gravity: AVLayerVideoGravity = .resizeAspectFill
+    var horizontalMirror: Bool = false
+    var verticalMirror: Bool = false
+    var requestedDynamicAspectRaw: String?
+    var sessionConfigurationVersion: Int = 0
+    var rotationBox: RotationCoordinatorBox?
+
+    func makeNSView(context: Context) -> MacPreviewView {
+        let view = MacPreviewView()
+        view.previewLayer.session = session
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: MacPreviewView, context: Context) {
+        update(nsView)
+    }
+
+    private func update(_ view: MacPreviewView) {
+        view.previewLayer.videoGravity = gravity
+        let sx: CGFloat = horizontalMirror ? -1 : 1
+        let sy: CGFloat = verticalMirror ? -1 : 1
+        view.previewLayer.setAffineTransform(CGAffineTransform(scaleX: sx, y: sy))
+    }
+}
+
+/// Layer-hosting NSView whose layer is the capture preview layer.
+final class MacPreviewView: NSView {
+    let previewLayer = AVCaptureVideoPreviewLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        previewLayer.backgroundColor = NSColor.black.cgColor
+        layer = previewLayer
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+#endif

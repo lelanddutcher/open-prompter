@@ -22,7 +22,9 @@
 //
 
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 struct ScriptEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -141,19 +143,19 @@ struct ScriptEditorSheet: View {
                 }
             }
             .navigationTitle(file.displayName)
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .leadingBar) {
                     Button("Cancel") {
                         if hasChanges { confirmDiscard = true } else { dismiss() }
                     }
                     .foregroundStyle(Theme.fg)
                     .disabled(isFormatting)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingBar) {
                     formatToolbarItem
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingBar) {
                     Button {
                         Task { await save() }
                     } label: {
@@ -421,6 +423,7 @@ struct ScriptEditorSheet: View {
 
 // MARK: - UITextView bridge with jump-to-offset
 
+#if os(iOS)
 /// Wraps `UITextView` so we can scroll the cursor to a specific character
 /// offset on first appearance — SwiftUI's `TextEditor` has no hook for this.
 private struct TeleportingTextEditor: UIViewRepresentable {
@@ -480,3 +483,60 @@ private struct TeleportingTextEditor: UIViewRepresentable {
         }
     }
 }
+#else
+import AppKit
+
+/// AppKit twin: wraps `NSTextView` in a scroll view so the editor can jump
+/// to a character offset on first appearance, same as the iOS bridge.
+private struct TeleportingTextEditor: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var focusOffset: Int?
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        guard let tv = scroll.documentView as? NSTextView else { return scroll }
+        tv.delegate = context.coordinator
+        tv.drawsBackground = false
+        tv.textColor = NSColor(Theme.fg)
+        tv.insertionPointColor = NSColor(Theme.green)
+        tv.font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.textContainerInset = NSSize(width: 12, height: 12)
+        tv.string = text
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let tv = scroll.documentView as? NSTextView else { return }
+        if tv.string != text {
+            tv.string = text
+        }
+        if let offset = focusOffset {
+            DispatchQueue.main.async {
+                let bounded = max(0, min(offset, (tv.string as NSString).length))
+                tv.setSelectedRange(NSRange(location: bounded, length: 0))
+                tv.scrollRangeToVisible(NSRange(location: bounded, length: 0))
+                self.focusOffset = nil
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        let parent: TeleportingTextEditor
+        init(_ parent: TeleportingTextEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            parent.text = tv.string
+        }
+    }
+}
+#endif

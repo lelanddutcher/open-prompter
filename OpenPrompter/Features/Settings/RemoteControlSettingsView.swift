@@ -342,15 +342,15 @@ struct RemoteCaptureSheet: View {
             .padListWidth()
             .frame(maxWidth: .infinity)
             .navigationTitle("remap")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingBar) {
                     Button("done") {
                         bindings.setBinding(selected, for: editingKey)
                         isPresented = false
                     }
                 }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .leadingBar) {
                     Button("cancel") { isPresented = false }
                 }
             }
@@ -516,7 +516,7 @@ struct RemoteInputCaptureView: View {
             keyboardSource?.handle(press) ?? .ignored
         }
         .navigationTitle("learn my remote")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .task {
             // Record helper closures capture `log` + `store`.
             keyboardSource = KeyboardEventSource(

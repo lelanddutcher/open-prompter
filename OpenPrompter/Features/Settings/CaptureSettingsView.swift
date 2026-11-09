@@ -64,7 +64,7 @@ struct CaptureSettingsView: View {
         .padListWidth()
         .frame(maxWidth: .infinity)
         .navigationTitle("camera & recording")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         // The route monitor must be running for the recording "current source"
         // row to reflect the live route. Started here because Settings opens
         // outside a prompter session. (Preserved from the flat SettingsView.)

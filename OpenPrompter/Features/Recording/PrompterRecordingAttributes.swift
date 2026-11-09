@@ -15,7 +15,7 @@
 
 import Foundation
 
-#if canImport(ActivityKit)
+#if os(iOS) // ActivityKit: Live Activities are iOS-only
 import ActivityKit
 
 /// Live Activity attributes for the recording feature. The static

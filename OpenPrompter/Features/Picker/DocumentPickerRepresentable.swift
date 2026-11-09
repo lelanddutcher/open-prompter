@@ -8,7 +8,9 @@
 
 #if os(iOS)
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 import UniformTypeIdentifiers
 
 struct DocumentPickerRepresentable: UIViewControllerRepresentable {

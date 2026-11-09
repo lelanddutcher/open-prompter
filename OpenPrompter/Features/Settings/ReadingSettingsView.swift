@@ -156,6 +156,6 @@ struct ReadingSettingsView: View {
         .padListWidth()
         .frame(maxWidth: .infinity)
         .navigationTitle("reading")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
     }
 }

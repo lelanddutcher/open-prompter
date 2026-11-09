@@ -31,8 +31,13 @@ enum Haptics {
     }
 }
 #else
+/// Macs have no taptic engine on the body of the device; trackpad haptics
+/// only fire under a finger mid-gesture, which a button tap is not. So the
+/// Mac build keeps the same call sites and does nothing.
 enum Haptics {
-    static func tap() {}
+    enum FeedbackStyle { case light, medium, heavy, soft, rigid }
+
+    static func tap(_ style: FeedbackStyle = .light) {}
     static func alert() {}
     static func success() {}
 }

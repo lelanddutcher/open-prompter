@@ -168,6 +168,7 @@ final class VolumeEventSource: NSObject, RemoteEventSource {
     private func armObserver() {
         observation?.invalidate()
 
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
 
         // Audit A2 (rail): seed the cached baseline nudged off whichever rail
@@ -187,6 +188,9 @@ final class VolumeEventSource: NSObject, RemoteEventSource {
                 self.handle(newVolume: new)
             }
         }
+        #endif
+        // macOS: Mac volume keys belong to the system, not to the app, so
+        // there is nothing to observe. The source stays inert.
     }
 
     /// Re-arm entry point invoked by the coordinator. Rebuilds the observer

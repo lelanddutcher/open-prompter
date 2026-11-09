@@ -94,6 +94,15 @@ struct FolderPickerView: View {
             )
             .ignoresSafeArea()
         }
+        #else
+        // macOS: the system open panel, folders only. The sandbox grants
+        // access to what the user picks; `adoptFolder` opens the security
+        // scope and saves a `.withSecurityScope` bookmark (BookmarkStore).
+        .fileImporter(isPresented: $showPicker, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result {
+                state.adoptFolder(url)
+            }
+        }
         #endif
     }
 }

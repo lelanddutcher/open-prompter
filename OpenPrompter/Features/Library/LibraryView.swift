@@ -43,16 +43,16 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity)
             .background(Theme.bg)
             .navigationTitle("scripts")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .refreshable {
                 state.watcher.refresh()
                 try? await Task.sleep(nanoseconds: 400_000_000)
             }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .leadingBar) {
                     OpenPrompterLogo(height: 24)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingBar) {
                     HStack(spacing: 10) {
                         Button {
                             newScriptName = ""
@@ -83,7 +83,7 @@ struct LibraryView: View {
             }
             .alert("Name your script", isPresented: $isCreating) {
                 TextField("launch-announcement", text: $newScriptName)
-                    .textInputAutocapitalization(.never)
+                    .noAutocapitalization()
                     .autocorrectionDisabled()
                 Button("Create") { createScript() }
                 Button("Cancel", role: .cancel) {}

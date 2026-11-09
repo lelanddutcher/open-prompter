@@ -661,7 +661,7 @@ enum Prefs {
                 return raw
             }
             // No stored value yet — pick the device-appropriate default.
-            #if canImport(ActivityKit)
+            #if os(iOS) // ActivityKit: Live Activities are iOS-only
             return RecordingIndicatorPref.default.rawValue
             #else
             return RecordingIndicatorPref.tallyOnly.rawValue

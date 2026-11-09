@@ -73,7 +73,9 @@ import CoreGraphics
 import Foundation
 import Observation
 import QuartzCore
+#if canImport(UIKit)
 import UIKit
+#endif
 import os
 
 #if DEBUG

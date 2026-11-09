@@ -128,7 +128,7 @@ struct SettingsHomeView: View {
                             .padListWidth()
                             .frame(maxWidth: .infinity)
                             .navigationTitle("bluetooth remote")
-                            .navigationBarTitleDisplayMode(.inline)
+                            .inlineNavigationTitle()
                         } label: {
                             settingsRow(
                                 title: "bluetooth remote",
@@ -162,9 +162,9 @@ struct SettingsHomeView: View {
                 }
             }
             .navigationTitle("settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .leadingBar) {
                     Button("Done") { dismiss() }
                 }
             }
