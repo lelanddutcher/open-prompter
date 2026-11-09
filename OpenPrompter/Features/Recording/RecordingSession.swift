@@ -703,6 +703,12 @@ final class RecordingSession {
 
         let quality = RecordingQuality(rawValue: Prefs.recordingQuality) ?? .default
         let framerate = RecordingFramerate(rawValue: Prefs.recordingFramerate) ?? .default
+        // GitHub #6: optional resolution cap, applied by the encoder. The
+        // source dims above stay the input to `bufferShape` / orientation.
+        let resolution = RecordingResolution(
+            rawValue: UserDefaults.standard.string(forKey: PrefKey.recordingResolution.rawValue) ?? ""
+        ) ?? .default
+        let output = resolution.outputDimensions(width: writerWidth, height: writerHeight)
 
         // Fixed per-tier bitrate, framerate-aware (60 fps gets a 50% bonus).
         // We don't scale by pixel count — HEVC compresses very efficiently
@@ -727,10 +733,10 @@ final class RecordingSession {
         // Video input — HEVC at the chosen bitrate, ITU-R 709 color (no HDR
         // for selfie content). The expected source framerate hint helps the
         // encoder budget bits per frame correctly when we lock to fps.
-        let videoSettings: [String: Any] = [
+        var videoSettings: [String: Any] = [
             AVVideoCodecKey: quality.codec,
-            AVVideoWidthKey: writerWidth,
-            AVVideoHeightKey: writerHeight,
+            AVVideoWidthKey: output.width,
+            AVVideoHeightKey: output.height,
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: bitrate,
                 AVVideoExpectedSourceFrameRateKey: framerate.fps,
@@ -783,10 +789,14 @@ final class RecordingSession {
             "first frame received: \(writerWidth, privacy: .public)x\(writerHeight, privacy: .public) from CMSampleBuffer (vs activeFormat: \(activeDims.0, privacy: .public)x\(activeDims.1, privacy: .public), vs dynamicDimensions: \(dynamicDims.0, privacy: .public)x\(dynamicDims.1, privacy: .public))"
         )
         recLog.info(
-            "writer setup quality=\(quality.rawValue, privacy: .public) fps=\(framerate.fps, privacy: .public) bitrate=\(bitrate, privacy: .public) dims=\(writerWidth)x\(writerHeight)"
+            "writer setup quality=\(quality.rawValue, privacy: .public) fps=\(framerate.fps, privacy: .public) bitrate=\(bitrate, privacy: .public) dims=\(writerWidth)x\(writerHeight) out=\(output.width)x\(output.height)"
         )
         #endif
 
+        if output.width != writerWidth || output.height != writerHeight {
+            // Same aspect ratio, smaller frame: scale the whole image.
+            videoSettings[AVVideoScalingModeKey] = AVVideoScalingModeResizeAspect
+        }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = true
         // QA REVIEWER FOCUS: the writer transform now depends on BOTH the

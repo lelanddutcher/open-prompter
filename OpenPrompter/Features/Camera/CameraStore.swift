@@ -1164,10 +1164,21 @@ final class CameraStore {
             if let best = matching.max(by: byPixelArea) {
                 return (best.index, requestedRaw)
             }
-            // No format declares the requested aspect. Fall through to
-            // Step 3 — pre-iOS-26 OSes land here too because no descriptor
-            // has `supportsDynamicAspectRatios == true`. The user gets the
-            // largest native-aspect format and reframes in post.
+            // No format declares the requested aspect. Pre-iOS-26 OSes and
+            // older front cameras land here (no `supportsDynamicAspectRatios`).
+            //
+            // GitHub #6: for the 16:9 shape, prefer a NATIVE 16:9 format
+            // (1920×1080 / 3840×2160) over the largest 4:3 readout, the way
+            // the stock Camera app's video mode does. Its buffer is the same
+            // LANDSCAPE shape the 4:3 fallback produced, so OrientationPolicy
+            // applies the identical transform; only the crop changes, and a
+            // portrait hold now records true 9:16 instead of ~3:4.
+            if userAspect.canonicalShape == .wide,
+               let native = candidates.filter({ isNativeSixteenByNine($0.descriptor) }).max(by: byPixelArea) {
+                return (native.index, nil)
+            }
+            // Otherwise Step 3: the largest native-aspect format; the user
+            // reframes in post.
         }
 
         // Step 3: fallback — largest pixel-area candidate, native aspect.
@@ -1175,6 +1186,14 @@ final class CameraStore {
             return (best.index, nil)
         }
         return nil
+    }
+
+    /// True for a format whose native frame is 16:9 in either orientation.
+    nonisolated static func isNativeSixteenByNine(_ d: FormatDescriptor) -> Bool {
+        let long = Double(max(d.width, d.height))
+        let short = Double(min(d.width, d.height))
+        guard short > 0 else { return false }
+        return abs(long / short - 16.0 / 9.0) < 0.02
     }
 
     /// Sort comparator — a < b when a's pixel area is smaller. Used with

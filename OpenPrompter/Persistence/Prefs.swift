@@ -109,6 +109,8 @@ enum PrefKey: String, CaseIterable {
     /// (V2 Design 02 review note 8 collapsed the picker to two tiers).
     /// Mirrored to iCloud KVS so the user's preference travels.
     case recordingQuality = "pref.recording.quality"
+    /// Output resolution cap (`RecordingResolution`): full / uhd4K / hd1080.
+    case recordingResolution = "pref.recording.resolution"
     /// Recording framerate — `"fps24"`, `"fps30"`, or `"fps60"`. Default
     /// `"fps30"` (social-platform standard). Mirrored.
     case recordingFramerate = "pref.recording.framerate"
@@ -289,6 +291,7 @@ enum PrefKey: String, CaseIterable {
             return true
         case .coachMarkCameraStyleShown: return false
         case .recordingQuality:        return "high"
+        case .recordingResolution:     return RecordingResolution.default.rawValue
         case .recordingFramerate:      return "fps30"
         case .recordingMicSource:      return "builtin"
         case .recordingStabilization:  return "off"

@@ -23,6 +23,7 @@ struct RecordingSettingsView: View {
     // view without re-mounting the prompter.
     @AppStorage(PrefKey.recordingQuality.rawValue) private var qualityRaw: String = "high"
     @AppStorage(PrefKey.recordingFramerate.rawValue) private var framerateRaw: String = "fps30"
+    @AppStorage(PrefKey.recordingResolution.rawValue) private var resolutionRaw: String = "full"
     @AppStorage(PrefKey.recordingAspect.rawValue) private var aspectRaw: String = "ratio16x9"
     @AppStorage(PrefKey.recordingStabilization.rawValue) private var stabilizationRaw: String = "off"
     @AppStorage(PrefKey.recordingCountdown.rawValue) private var countdownRaw: String = "three"
@@ -52,6 +53,16 @@ struct RecordingSettingsView: View {
                 }
                 .pickerStyle(.menu)
                 Text("standard is fine for social. high gives more headroom for editing.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+
+                Picker("resolution", selection: $resolutionRaw) {
+                    ForEach(RecordingResolution.allCases, id: \.rawValue) { r in
+                        Text(r.displayName).tag(r.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                Text("full keeps every pixel the camera gives you, for reframing in post. 4k and 1080p make smaller files that upload faster.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
 
