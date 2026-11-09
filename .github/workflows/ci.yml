@@ -6,16 +6,22 @@ on:
   pull_request:
     branches: [main]
 
+# The project needs an Xcode with the iOS 26 / macOS 26 SDKs (Icon Composer
+# app icon, FoundationModels, SpeechAnalyzer, Liquid Glass). Pinning an older
+# Xcode or a named simulator broke every run from August to November 2026,
+# so both are now resolved at run time.
+
 jobs:
-  build-and-test:
-    runs-on: macos-15
-
+  ios:
+    runs-on: macos-26
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.app || true
+      - name: Select the newest Xcode
+        run: |
+          XCODE="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
 
       - name: Install xcodegen
         run: brew install xcodegen
@@ -23,21 +29,64 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build
+      - name: Pick an iPhone simulator
+        id: sim
         run: |
-          xcodebuild build \
+          UDID="$(xcrun simctl list devices available --json \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d, reverse=True) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone")))')"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+
+      # build-for-testing + test-without-building instead of one `test`: the
+      # combined command intermittently hangs ("test runner hung before
+      # establishing connection").
+      - name: Build for testing
+        run: |
+          xcodebuild build-for-testing \
+            -project OpenPrompter.xcodeproj \
             -scheme OpenPrompter \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
-            -configuration Debug \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             -skipPackagePluginValidation
 
       - name: Test
         run: |
-          xcodebuild test \
+          for attempt in 1 2 3; do
+            if xcodebuild test-without-building \
+                -project OpenPrompter.xcodeproj \
+                -scheme OpenPrompter \
+                -destination "id=${{ steps.sim.outputs.udid }}" \
+                -derivedDataPath build \
+                -enableCodeCoverage YES; then
+              exit 0
+            fi
+            echo "Test run failed (attempt $attempt); rebooting the simulator."
+            xcrun simctl shutdown "${{ steps.sim.outputs.udid }}" || true
+            xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
+          done
+          exit 1
+
+  macos:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build the Mac app
+        run: |
+          xcodebuild build \
+            -project OpenPrompter.xcodeproj \
             -scheme OpenPrompter \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
-            -configuration Debug \
+            -destination 'platform=macOS' \
             CODE_SIGNING_ALLOWED=NO \
-            -skipPackagePluginValidation \
-            -enableCodeCoverage YES
+            -skipPackagePluginValidation
