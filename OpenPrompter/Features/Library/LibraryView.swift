@@ -17,6 +17,7 @@ struct LibraryView: View {
     @State private var newScriptName: String = ""
     @State private var createError: String?
     @State private var showSettings: Bool = false
+    @State private var showFolderPicker: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -55,9 +56,7 @@ struct LibraryView: View {
                 ToolbarItem(placement: .trailingBar) {
                     HStack(spacing: 10) {
                         Button {
-                            newScriptName = ""
-                            createError = nil
-                            isCreating = true
+                            startNewScript()
                         } label: {
                             Image(systemName: "square.and.pencil")
                                 .foregroundStyle(Theme.green)
@@ -98,6 +97,7 @@ struct LibraryView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
             }
+            .scriptFolderPicker(isPresented: $showFolderPicker)
         }
     }
 
@@ -117,11 +117,43 @@ struct LibraryView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
 
-            if state.watcher.isRunning {
+            if !state.watcher.isRunning {
+                // No folder yet (typically right after leaving the demo):
+                // offer the picker here instead of sending the user to the
+                // menu → Change Folder → pick folder detour.
                 Button {
-                    newScriptName = ""
-                    createError = nil
-                    isCreating = true
+                    showFolderPicker = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder.badge.plus")
+                        Text("Pick your scripts folder")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(Theme.green)
+                    .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd))
+                }
+                // Several buttons share one List row here; without a
+                // borderless style a tap anywhere fires the row's last button.
+                .buttonStyle(.borderless)
+                .padding(.top, 8)
+
+                Text("Any folder of .md files works: iCloud Drive, an Obsidian vault, Files on this device.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.ghost)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 40)
+
+                Button("try the demo script") { state.openDemoScript() }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.top, 4)
+            } else {
+                Button {
+                    startNewScript()
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "plus.circle.fill")
@@ -142,7 +174,7 @@ struct LibraryView: View {
 
     private var loadingText: String {
         if !state.watcher.isRunning {
-            return "Folder not connected. Tap the menu to pick one."
+            return "No scripts folder connected yet."
         }
         if state.watcher.files.isEmpty {
             return "No markdown files in this folder yet."
@@ -151,6 +183,18 @@ struct LibraryView: View {
     }
 
     // MARK: - Actions
+
+    /// New script needs a folder to write into. Without one, ask for the
+    /// folder first instead of failing with "No folder selected".
+    private func startNewScript() {
+        guard state.watcher.isRunning else {
+            showFolderPicker = true
+            return
+        }
+        newScriptName = ""
+        createError = nil
+        isCreating = true
+    }
 
     private func createScript() {
         let trimmed = newScriptName.trimmingCharacters(in: .whitespacesAndNewlines)

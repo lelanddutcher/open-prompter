@@ -81,15 +81,33 @@ struct FolderPickerView: View {
             .padding(.bottom, 28)
         }
         .background(Theme.bg)
+        .scriptFolderPicker(isPresented: $showPicker)
+    }
+}
+
+extension View {
+    /// Present the system folder picker and adopt the chosen folder as the
+    /// script library. Shared by the first-run picker screen and the
+    /// library's "folder not connected" state.
+    func scriptFolderPicker(isPresented: Binding<Bool>) -> some View {
+        modifier(ScriptFolderPicker(isPresented: isPresented))
+    }
+}
+
+private struct ScriptFolderPicker: ViewModifier {
+    @Environment(AppState.self) private var state
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
         #if os(iOS)
-        .sheet(isPresented: $showPicker) {
+        content.sheet(isPresented: $isPresented) {
             DocumentPickerRepresentable(
                 onPick: { url in
                     state.adoptFolder(url)
-                    showPicker = false
+                    isPresented = false
                 },
                 onCancel: {
-                    showPicker = false
+                    isPresented = false
                 }
             )
             .ignoresSafeArea()
@@ -98,7 +116,7 @@ struct FolderPickerView: View {
         // macOS: the system open panel, folders only. The sandbox grants
         // access to what the user picks; `adoptFolder` opens the security
         // scope and saves a `.withSecurityScope` bookmark (BookmarkStore).
-        .fileImporter(isPresented: $showPicker, allowedContentTypes: [.folder]) { result in
+        content.fileImporter(isPresented: $isPresented, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
                 state.adoptFolder(url)
             }
