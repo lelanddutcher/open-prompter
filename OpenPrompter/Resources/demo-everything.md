@@ -20,6 +20,18 @@ Every teleprompter app on the App Store wants a subscription to unlock **Mirror 
 
 Open Prompter reads the markdown file you already have, from iCloud Drive or your Obsidian vault, and that's the whole app. Free, open source, MIT licensed.
 
+## Stage Directions
+
+So here is the thing nobody tells you.
+
+[pause — look at camera]
+
+We shipped it in *eleven* days. (beat) Nobody believed us.
+
+> [!cue] lean in, slow down
+
+Directions show up in amber, set apart from the lines you say. Voice tracking skips them, so it never waits for you to read "beat" out loud. Settings → reading → formatting switches them to plain text or hides them.
+
 ## Heading Sizes
 
 ### This Is a Level-3 Heading
@@ -104,7 +116,7 @@ You should read this sentence after the callout just fine.
 [Cut to: close-up of the phone]
 [Open with: creator facing camera]
 
-The brackets above vanish. The sentence after them should land on camera intact.
+The cues above appear as one amber direction block, or vanish if you hide stage directions. The sentence after them should land on camera intact.
 
 ### Footnote Markers and Definitions
 

@@ -27,12 +27,18 @@ struct InlineRun: Equatable, Hashable, Sendable {
     var bold: Bool
     var italic: Bool
     var code: Bool
+    /// An inline stage direction (`(beat)`, `[look camera left]`) shown in
+    /// cue styling. Cue runs are DISPLAY-ONLY: they are left out of the
+    /// block's spoken `plain` text, so voice tracking never waits for the
+    /// reader to say them.
+    var cue: Bool
 
-    init(text: String, bold: Bool = false, italic: Bool = false, code: Bool = false) {
+    init(text: String, bold: Bool = false, italic: Bool = false, code: Bool = false, cue: Bool = false) {
         self.text = text
         self.bold = bold
         self.italic = italic
         self.code = code
+        self.cue = cue
     }
 }
 
@@ -40,7 +46,8 @@ struct InlineRun: Equatable, Hashable, Sendable {
 /// is the single source of truth for everything that wants spoken text
 /// (voice tracking, word count, `ScriptBlock.text`, block identity); `runs`
 /// drives rendering. The two are kept in lockstep at construction time so a
-/// caller can never see a `plain` that disagrees with `runs.joined`.
+/// caller can never see a `plain` that disagrees with the runs' spoken
+/// text: the non-cue runs joined, whitespace collapsed (`spokenText`).
 struct StyledText: Equatable, Hashable, Sendable {
     let runs: [InlineRun]
     let plain: String
@@ -53,10 +60,21 @@ struct StyledText: Equatable, Hashable, Sendable {
         self.plain = plain
     }
 
-    /// Styled runs only — derives `plain` by joining them.
+    /// Styled runs only — derives `plain` from the spoken (non-cue) runs.
     init(runs: [InlineRun]) {
         self.runs = runs
-        self.plain = runs.map(\.text).joined()
+        self.plain = Self.spokenText(of: runs)
+    }
+
+    /// What a reader says aloud: every non-cue run, joined, with the gap a
+    /// removed cue leaves collapsed to one space and the ends trimmed. With
+    /// no cue runs this is exactly the plain join.
+    static func spokenText(of runs: [InlineRun]) -> String {
+        let joined = runs.filter { !$0.cue }.map(\.text).joined()
+        guard runs.contains(where: \.cue) else { return joined }
+        return joined
+            .split(separator: " ", omittingEmptySubsequences: true)
+            .joined(separator: " ")
     }
 
     /// Unstyled text — a single regular run. The graceful fallback when run
@@ -74,6 +92,10 @@ enum ScriptBlock: Equatable, Hashable, Sendable, Identifiable {
     case paragraph(StyledText)
     case bullet(StyledText)
     case numbered(index: Int, text: StyledText)
+    /// A line that is only a stage direction ("pause — look at camera",
+    /// "CUT TO: the desk"), shown in cue styling. Not spoken: its `text` is
+    /// empty so voice tracking and word count skip it.
+    case cue(String)
 
     var id: String {
         switch self {
@@ -81,6 +103,7 @@ enum ScriptBlock: Equatable, Hashable, Sendable, Identifiable {
         case .paragraph(let styled): return "p-\(styled.plain)"
         case .bullet(let styled): return "b-\(styled.plain)"
         case .numbered(let i, let styled): return "n\(i)-\(styled.plain)"
+        case .cue(let text): return "c-\(text)"
         }
     }
 
@@ -92,7 +115,15 @@ enum ScriptBlock: Equatable, Hashable, Sendable, Identifiable {
         case .paragraph(let styled): return styled.plain
         case .bullet(let styled): return styled.plain
         case .numbered(_, let styled): return styled.plain
+        case .cue: return ""
         }
+    }
+
+    /// Text as it appears in the source file, for locating the block there
+    /// (edit-teleport). Same as `text`, except a cue block reports its cue.
+    var sourceText: String {
+        if case .cue(let text) = self { return text }
+        return text
     }
 
     /// True if this block is a markdown heading. Used by remote-driven

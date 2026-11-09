@@ -130,6 +130,9 @@ struct TeleprompterView: View {
     // so a Settings change applies on the next prompter open without a
     // manual rebuild of the view model.
     @AppStorage(PrefKey.remoteEnabled.rawValue) private var remoteEnabled: Bool = true
+    /// Script formatting (Reading settings): heading look and alignment.
+    @AppStorage(PrefKey.headingStyle.rawValue) private var headingStyleRaw: String = "title"
+    @AppStorage(PrefKey.textAlignment.rawValue) private var textAlignmentRaw: String = "center"
     @AppStorage(PrefKey.useVolumeButtons.rawValue) private var useVolumeButtons: Bool = false
 
     // Camera Style + PiP (V2 Feature 1). Read live so the camera section
@@ -1001,24 +1004,38 @@ struct TeleprompterView: View {
     private func blockView(for block: ScriptBlock) -> some View {
         switch block {
         case .heading(let level, let text):
-            // Headings stay in the brand monospace so they still feel
-            // like script section markers, regardless of which body font
-            // the user has picked.
-            Text(text)
-                .font(.system(size: headingSize(level: level), weight: .heavy, design: .monospaced))
-                .tracking(-vm.fontSize * 0.02)
-                .foregroundStyle(Theme.fg)
-                .multilineTextAlignment(.center)
-                .lineSpacing(vm.fontSize * 0.2)
-                .frame(maxWidth: .infinity, alignment: .center)
+            if headingStyleRaw == "label" {
+                // Script-slug look: a small green monospace label that
+                // marks the section without competing with the lines.
+                Text(text)
+                    .font(.system(size: max(vm.fontSize * 0.42, 14), weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.green)
+                    .multilineTextAlignment(textAlignment)
+                    .frame(maxWidth: .infinity, alignment: frameAlignment)
+                    .padding(.top, vm.fontSize * 0.3)
+            } else {
+                // Headings stay in the brand monospace so they still feel
+                // like script section markers, regardless of which body font
+                // the user has picked.
+                Text(text)
+                    .font(.system(size: headingSize(level: level), weight: .heavy, design: .monospaced))
+                    .tracking(-vm.fontSize * 0.02)
+                    .foregroundStyle(Theme.fg)
+                    .multilineTextAlignment(textAlignment)
+                    .lineSpacing(vm.fontSize * 0.2)
+                    .frame(maxWidth: .infinity, alignment: frameAlignment)
+            }
 
         case .paragraph(let styled):
             styledBodyText(styled)
                 .tracking(bodyTracking)
                 .foregroundStyle(Theme.fg)
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(textAlignment)
                 .lineSpacing(vm.fontSize * 0.45)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: frameAlignment)
+
+        case .cue(let text):
+            cueRow(text)
 
         case .bullet(let styled):
             listRow(marker: "▸", text: styled)
@@ -1026,6 +1043,35 @@ struct TeleprompterView: View {
         case .numbered(let index, let styled):
             listRow(marker: "\(index).", text: styled)
         }
+    }
+
+    /// A stage-direction line: amber italic behind an amber rule, smaller
+    /// than the spoken lines so the eye reads it as an instruction, not a
+    /// line to say.
+    private func cueRow(_ text: String) -> some View {
+        HStack(alignment: .center, spacing: vm.fontSize * 0.25) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Theme.amber.opacity(0.85))
+                .frame(width: 3)
+            Text(verbatim: text)
+                .font(prompterFont.swiftUIFont(size: cueFontSize, weight: .regular, italic: true))
+                .foregroundStyle(Theme.amber)
+                .multilineTextAlignment(.leading)
+                .lineSpacing(vm.fontSize * 0.2)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, vm.fontSize * 0.1)
+        .frame(maxWidth: .infinity, alignment: frameAlignment)
+    }
+
+    private var cueFontSize: CGFloat { max(vm.fontSize * 0.6, 14) }
+
+    private var textAlignment: TextAlignment {
+        textAlignmentRaw == "leading" ? .leading : .center
+    }
+
+    private var frameAlignment: Alignment {
+        textAlignmentRaw == "leading" ? .leading : .center
     }
 
     @ViewBuilder
@@ -1056,6 +1102,13 @@ struct TeleprompterView: View {
         guard !styled.runs.isEmpty else { return Text(verbatim: styled.plain) }
         var result = Text(verbatim: "")
         for run in styled.runs {
+            if run.cue {
+                // Inline stage direction, e.g. "(beat)": amber italic, a
+                // step smaller, so it reads as an instruction mid-line.
+                let font = prompterFont.swiftUIFont(size: vm.fontSize * 0.8, weight: .regular, italic: true)
+                result = result + Text(verbatim: run.text).font(font).foregroundStyle(Theme.amber)
+                continue
+            }
             let font = prompterFont.swiftUIFont(
                 size: vm.fontSize,
                 weight: run.bold ? .bold : .regular,

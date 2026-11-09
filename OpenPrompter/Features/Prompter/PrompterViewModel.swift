@@ -171,7 +171,7 @@ final class PrompterViewModel {
             let text = try await FileCoordinatorReader.readAsync(file.url)
             let rules: StrippingRules = .resolved(
                 aggressive: Prefs.aggressiveStripping,
-                stripStageDirections: Prefs.stripStageDirections
+                stageDirections: Prefs.stageDirectionStyle
             )
             let parsedResult = await Task.detached(priority: .userInitiated) {
                 MarkdownCleaner.clean(text: text, rules: rules)
@@ -224,7 +224,7 @@ final class PrompterViewModel {
         // almost always matches a unique location in the raw markdown, even
         // after the parser has stripped markers / callouts / brackets. Use
         // the longest substring that actually appears in source.
-        let target = parsed.blocks[idx].text
+        let target = parsed.blocks[idx].sourceText
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty else { return 0 }
 

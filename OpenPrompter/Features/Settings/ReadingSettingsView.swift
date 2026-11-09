@@ -19,7 +19,9 @@ import SwiftUI
 
 struct ReadingSettingsView: View {
     @State private var aggressiveStripping: Bool = Prefs.aggressiveStripping
-    @State private var stripStageDirections: Bool = Prefs.stripStageDirections
+    @State private var stageDirectionStyle: StageDirectionStyle = Prefs.stageDirectionStyle
+    @AppStorage(PrefKey.headingStyle.rawValue) private var headingStyle: String = "title"
+    @AppStorage(PrefKey.textAlignment.rawValue) private var textAlignment: String = "center"
     @State private var defaultSpeed: Double = Prefs.defaultSpeed
     @State private var defaultFont: Double = Prefs.defaultFont
     @State private var hMirrorDefault: Bool = Prefs.hMirrorDefault
@@ -55,12 +57,34 @@ struct ReadingSettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
 
-                Toggle("hide stage directions", isOn: $stripStageDirections)
-                    .disabled(!aggressiveStripping)
-                    .onChange(of: stripStageDirections) { _, new in
-                        Prefs.stripStageDirections = new
-                    }
-                Text("also hides camera cues and stage directions like [Cut to: …], (beat), and ALL-CAPS shot notes (WIDE SHOT, CUT TO:) from the reading flow. your file is never changed.")
+            }
+
+            Section("formatting") {
+                Picker("stage directions", selection: $stageDirectionStyle) {
+                    Text("highlight").tag(StageDirectionStyle.highlight)
+                    Text("show").tag(StageDirectionStyle.show)
+                    Text("hide").tag(StageDirectionStyle.hide)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: stageDirectionStyle) { _, new in
+                    Prefs.stageDirectionStyle = new
+                }
+                Text("cues like (beat), [look camera left], CUT TO: and > [!cue] lines. highlight sets them apart in amber and voice tracking skips them. your file is never changed.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+
+                Picker("headings", selection: $headingStyle) {
+                    Text("title").tag("title")
+                    Text("label").tag("label")
+                }
+                .pickerStyle(.segmented)
+
+                Picker("alignment", selection: $textAlignment) {
+                    Text("center").tag("center")
+                    Text("left").tag("leading")
+                }
+                .pickerStyle(.segmented)
+                Text("label turns headings into small green section slugs. left alignment keeps long lines easier to track.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
             }

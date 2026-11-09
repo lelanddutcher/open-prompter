@@ -35,6 +35,15 @@ enum PrefKey: String, CaseIterable {
     /// (never the `.md` on disk). Only meaningful while aggressive stripping
     /// is on; gentle mode keeps every cue visible on camera regardless.
     case stripStageDirections = "pref.stripStageDirections"
+    /// Three-way stage-direction display (`StageDirectionStyle`): hide, show
+    /// as text, or highlight. Supersedes `stripStageDirections`, which is
+    /// still written so an older build on a sibling device follows along.
+    case stageDirectionStyle = "pref.stageDirectionStyle"
+    /// Heading look in the prompter: "title" (large centred section title)
+    /// or "label" (small green monospace label, like a script slug).
+    case headingStyle = "pref.headingStyle"
+    /// Script text alignment in the prompter: "center" or "leading".
+    case textAlignment = "pref.textAlignment"
     case lastFileURL = "pref.lastFileURL"
     case onboardingCompleted = "pref.onboardingCompleted"
     case coachMarkPlayShown = "pref.coachMarkPlayShown"
@@ -253,6 +262,9 @@ enum PrefKey: String, CaseIterable {
         case .aggressiveStripping: return true
         case .showReadingProgressBar: return true   // visible, as shipped
         case .stripStageDirections: return true
+        case .stageDirectionStyle: return StageDirectionStyle.highlight.rawValue
+        case .headingStyle: return "title"
+        case .textAlignment: return "center"
         case .lastFileURL: return ""
         case .onboardingCompleted: return false
         case .coachMarkPlayShown: return false
@@ -527,6 +539,19 @@ enum Prefs {
     /// Stage-direction / camera-cue display stripping (V3 item 4). Selects the
     /// stage-direction-stripping `.aggressive` rules vs. the plain aggressive
     /// rules when aggressive stripping is on. Display-time only.
+    static var stageDirectionStyle: StageDirectionStyle {
+        get {
+            StageDirectionStyle(rawValue: defaults.string(forKey: PrefKey.stageDirectionStyle.rawValue) ?? "")
+                ?? .highlight
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: PrefKey.stageDirectionStyle.rawValue)
+            // Keep the legacy flag meaningful for older builds: only `.show`
+            // leaves cues in the spoken text.
+            stripStageDirections = newValue != .show
+        }
+    }
+
     static var stripStageDirections: Bool {
         get { defaults.bool(forKey: PrefKey.stripStageDirections.rawValue) }
         set { defaults.set(newValue, forKey: PrefKey.stripStageDirections.rawValue) }

@@ -85,6 +85,13 @@ enum MarkdownCleaner {
         visitor: inout ScriptVisitor,
         rules: StrippingRules
     ) -> [ScriptBlock] {
+        // Highlight mode: a node that is nothing but a stage direction (or a
+        // `> [!cue]` callout) becomes one cue block instead of being dropped.
+        if rules.highlightStageDirections,
+           let cue = wholeNodeCue(node, visitor: &visitor, rules: rules) {
+            return [.cue(cue)]
+        }
+
         switch node {
         case let heading as Heading:
             let raw = visitor.visit(heading)
@@ -124,7 +131,7 @@ enum MarkdownCleaner {
                 .compactMap { clean(text: $0, rules: rules) }
             if pieces.count == 1, let only = pieces.first {
                 let runs = cleanRuns(InlineStyler.runs(from: blockQuote), rules: rules)
-                if runs.map(\.text).joined() == only {
+                if StyledText.spokenText(of: runs) == only {
                     // Regular quote — emphasis survives. (A `[!callout]` marker
                     // is stripped from `only` but not from the runs, so those
                     // fail this check and fall through to the plain branch.)
@@ -165,7 +172,7 @@ enum MarkdownCleaner {
         let raw = visitor.visit(container)
         guard let plain = clean(text: raw, rules: rules) else { return nil }
         let runs = cleanRuns(InlineStyler.runs(from: container), rules: rules)
-        if runs.map(\.text).joined() == plain {
+        if StyledText.spokenText(of: runs) == plain {
             return StyledText(runs: runs, plain: plain)
         }
         return StyledText(plain: plain)
@@ -188,7 +195,7 @@ enum MarkdownCleaner {
             rawRuns.append(contentsOf: InlineStyler.runs(from: child))
         }
         let runs = cleanRuns(rawRuns, rules: rules)
-        if runs.map(\.text).joined() == plain {
+        if StyledText.spokenText(of: runs) == plain {
             return StyledText(runs: runs, plain: plain)
         }
         return StyledText(plain: plain)
@@ -202,6 +209,10 @@ enum MarkdownCleaner {
     private static func cleanRuns(_ runs: [InlineRun], rules: StrippingRules) -> [InlineRun] {
         var stage: [InlineRun] = []
         for run in runs {
+            if rules.highlightStageDirections {
+                stage.append(contentsOf: highlightedPieces(of: run, rules: rules))
+                continue
+            }
             var t = rules.markerCue.removingMatches(in: run.text)
             t = rules.visualDirection.removingMatches(in: t)
             t = stripStageDirections(t, rules: rules)
@@ -213,6 +224,108 @@ enum MarkdownCleaner {
         }
         return normalizeWhitespaceAcrossRuns(stage)
     }
+
+    /// Highlight mode: split one run into spoken pieces and cue pieces. The
+    /// cue patterns are the same ones `stripStageDirections` removes, in the
+    /// same order, so the spoken pieces join to exactly what the plain-text
+    /// path keeps. Spoken pieces get the usual footnote / wikilink cleanup.
+    private static func highlightedPieces(of run: InlineRun, rules: StrippingRules) -> [InlineRun] {
+        let text = rules.markerCue.removingMatches(in: run.text)
+        var pieces: [(text: String, cue: Bool)] = [(text, false)]
+        for pattern in [rules.visualDirection, rules.stageDirectionBracket,
+                        rules.stageDirectionParen, rules.stageDirectionCaps] {
+            pieces = pieces.flatMap { piece -> [(text: String, cue: Bool)] in
+                piece.cue ? [piece] : split(piece.text, on: pattern)
+            }
+        }
+        return pieces.compactMap { piece in
+            var t = piece.text
+            if !piece.cue {
+                t = rules.footnoteMarker.removingMatches(in: t)
+                t = stripWikilinks(t)
+            }
+            guard !t.isEmpty else { return nil }
+            return InlineRun(text: t, bold: run.bold, italic: run.italic, code: run.code, cue: piece.cue)
+        }
+    }
+
+    /// Cut `text` into alternating non-matching and matching pieces.
+    private static func split(_ text: String, on pattern: NSRegularExpression) -> [(text: String, cue: Bool)] {
+        let ns = text as NSString
+        var out: [(text: String, cue: Bool)] = []
+        var cursor = 0
+        for match in pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            guard match.range.length > 0 else { continue }
+            if match.range.location > cursor {
+                out.append((ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor)), false))
+            }
+            out.append((ns.substring(with: match.range), true))
+            cursor = match.range.location + match.range.length
+        }
+        if cursor < ns.length {
+            out.append((ns.substring(from: cursor), false))
+        }
+        return out
+    }
+
+    /// Highlight mode: the display text of a node that is entirely a cue,
+    /// or nil. Two forms count:
+    ///   - a paragraph whose whole text is a stage direction (`(beat)`,
+    ///     `[pause — look at camera]`, `CUT TO: the desk`);
+    ///   - an Obsidian-style cue callout: `> [!cue] look camera left`
+    ///     (also `[!direction]`, `[!camera]`, `[!stage]`).
+    private static func wholeNodeCue(
+        _ node: Markup,
+        visitor: inout ScriptVisitor,
+        rules: StrippingRules
+    ) -> String? {
+        if let quote = node as? BlockQuote {
+            // `format()` prefixes blank lines on any block that is not the
+            // document's first, so trim before the anchored match.
+            let source = quote.format().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let match = cueCalloutRegex.firstMatch(
+                in: source, range: NSRange(source.startIndex..., in: source)
+            ), let body = Range(match.range(at: 1), in: source) else { return nil }
+            let text = collapseWhitespace(String(source[body]).replacingOccurrences(of: "\n>", with: " "))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        guard node is Paragraph else { return nil }
+        let raw = rules.markerCue.removingMatches(in: visitor.visit(node))
+        let line = collapseWhitespace(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return nil }
+        if rules.stageDirectionLine.hasMatch(in: line) {
+            return cueDisplayText(line)
+        }
+        // Several cue lines with no blank line between them parse as ONE
+        // paragraph ("[B-roll: …]\n[Cut to: …]"). If nothing in it is spoken,
+        // show the cues together, one per line.
+        let runs = cleanRuns(InlineStyler.runs(from: node), rules: rules)
+        let cues = runs.filter(\.cue)
+        guard !cues.isEmpty, StyledText.spokenText(of: runs).isEmpty else { return nil }
+        return cues
+            .map { cueDisplayText($0.text.trimmingCharacters(in: .whitespaces)) }
+            .joined(separator: "\n")
+    }
+
+    /// Drop the brackets or parentheses that marked a line as a cue: the
+    /// cue styling already says "direction". `[pause]` → `pause`.
+    private static func cueDisplayText(_ line: String) -> String {
+        let pairs: [(Character, Character)] = [("[", "]"), ("(", ")")]
+        for (open, close) in pairs where line.first == open && line.last == close {
+            let inner = line.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+            if !inner.isEmpty { return inner }
+        }
+        return line
+    }
+
+    /// `> [!cue] text` and its synonyms. Group 1 is the text after the marker.
+    private static let cueCalloutRegex: NSRegularExpression = {
+        try! NSRegularExpression(
+            pattern: "^>\\s*\\[!(?:cue|direction|camera|stage)\\][-+]?\\s*([\\s\\S]*)$",
+            options: [.caseInsensitive]
+        )
+    }()
 
     /// Remove broadened stage-direction / camera-cue spans from a single
     /// string. No-op when the config leaves `stripStageDirections` off
@@ -250,7 +363,7 @@ enum MarkdownCleaner {
                 }
             }
             if !built.isEmpty {
-                out.append(InlineRun(text: built, bold: run.bold, italic: run.italic, code: run.code))
+                out.append(InlineRun(text: built, bold: run.bold, italic: run.italic, code: run.code, cue: run.cue))
             }
         }
         // Trim a single trailing space left on the last run.
