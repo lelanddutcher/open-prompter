@@ -227,6 +227,36 @@ targets:
     dependencies:
       - target: OpenPrompter
 
+  # Apple Watch companion — MOCK-DATA PROTOTYPE. Standalone target with its
+  # own scheme so it can be clicked through in the Watch simulator. It is
+  # deliberately NOT a dependency or embed of `OpenPrompter`, so the shipping
+  # iOS and Mac builds are unaffected until the watch app is chosen to ship.
+  # Its sources share nothing with the app target; `WatchAction` mirrors the
+  # `RemoteEvent` cases the watch will send.
+  OpenPrompterWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "11.0"
+    sources:
+      - path: OpenPrompterWatch
+        excludes:
+          - Info.plist
+    info:
+      path: OpenPrompterWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Open Prompter
+        CFBundleName: Open Prompter
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: app.openprompter.ios
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.openprompter.ios.watchkitapp
+        TARGETED_DEVICE_FAMILY: "4"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+
 schemes:
   OpenPrompter:
     build:
@@ -237,3 +267,10 @@ schemes:
       targets:
         - OpenPrompterTests
       gatherCoverageData: true
+
+  OpenPrompterWatch:
+    build:
+      targets:
+        OpenPrompterWatch: all
+    run:
+      config: Debug
