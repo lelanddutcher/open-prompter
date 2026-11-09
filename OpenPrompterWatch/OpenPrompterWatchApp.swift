@@ -10,7 +10,26 @@ import SwiftUI
 
 @main
 struct OpenPrompterWatchApp: App {
-    @State private var model = WatchPrompterModel.mock()
+    @State private var model = Self.launchModel()
+
+    /// DEBUG: `-watchTab <name>` opens a screen and `-watchRecording YES`
+    /// starts mid-take, so screenshots need no taps on the simulator.
+    private static func launchModel() -> WatchPrompterModel {
+        #if DEBUG
+        let defaults = UserDefaults.standard
+        let model = defaults.bool(forKey: "watchRecording") ? WatchPrompterModel.mockRecording() : .mock()
+        let tabs: [String: WatchTab] = [
+            "nowReading": .nowReading, "library": .library, "sections": .sections,
+            "record": .record, "coaching": .coaching, "about": .about,
+        ]
+        if let name = defaults.string(forKey: "watchTab"), let tab = tabs[name] {
+            model.selectedTab = tab
+        }
+        return model
+        #else
+        return .mock()
+        #endif
+    }
 
     var body: some Scene {
         WindowGroup {
