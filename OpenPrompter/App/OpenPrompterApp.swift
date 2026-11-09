@@ -76,6 +76,7 @@ struct OpenPrompterApp: App {
                 }
         }
         .modelContainer(modelContainer)
+        .commands { PrompterCommands() }
     }
 
     /// Nil means "follow the system", which lets iOS pick light/dark.

@@ -175,6 +175,14 @@ struct TeleprompterView: View {
     }
 
     var body: some View {
+        // Menu-bar commands (PrompterCommands) target whichever prompter has
+        // focus. Attached here rather than inside `prompterBody`, whose
+        // modifier chain is already at the type-checker's time limit.
+        prompterBody
+            .focusedSceneValue(\.prompterCommands, commandTarget)
+    }
+
+    private var prompterBody: some View {
         ZStack {
             // Backdrop — Prompter Black behind the scrolling text.
             Theme.bg.ignoresSafeArea()
@@ -1592,6 +1600,18 @@ struct TeleprompterView: View {
     }
 
     // MARK: - Voice tracking orchestration (V2 Feature 5)
+
+    /// What the menu-bar commands drive while this prompter has focus. Play
+    /// goes through the on-screen button's handler so a voice/play conflict
+    /// flashes instead of silently fighting; the rest are remote actions.
+    private var commandTarget: PrompterCommandTarget {
+        PrompterCommandTarget(
+            perform: { event in
+                if event == .playPause { handlePlayTap() } else { vm.handleRemoteEvent(event) }
+            },
+            toggleVoice: { handleVoiceTap() }
+        )
+    }
 
     /// Tap handler for the PLAY half of the bottom row. Stops voice
     /// tracking first (mutually exclusive) then runs the existing play
