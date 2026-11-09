@@ -17,6 +17,10 @@ struct OpenPrompterApp: App {
     // storage is mirrored to iCloud KVS by UbiquitousPrefsMirror.
     @AppStorage(PrefKey.appearance.rawValue) private var appearanceRaw: String =
         Prefs.Appearance.dark.rawValue
+    #if os(macOS)
+    @AppStorage(PrefKey.macFloatWindow.rawValue) private var macFloatWindow = false
+    @AppStorage(PrefKey.macHideFromCapture.rawValue) private var macHideFromCapture = true
+    #endif
 
     private let modelContainer: ModelContainer = {
         let schema = Schema([RecentScript.self])
@@ -57,6 +61,12 @@ struct OpenPrompterApp: App {
                 .environment(appState)
                 .preferredColorScheme(preferredScheme)
                 .onAppear { UbiquitousPrefsMirror.start() }
+                #if os(macOS)
+                .background(MacWindowBehavior(
+                    floats: macFloatWindow,
+                    hiddenFromCapture: macHideFromCapture
+                ))
+                #endif
                 // 2.0.1: prime Camera + Microphone + Speech Recognition at
                 // launch. `.task` runs once when the scene mounts, on the
                 // main actor — exactly what `PermissionPrimer` expects.
@@ -77,6 +87,9 @@ struct OpenPrompterApp: App {
         }
         .modelContainer(modelContainer)
         .commands { PrompterCommands() }
+        #if os(macOS)
+        .commands { MacWindowCommands() }
+        #endif
     }
 
     /// Nil means "follow the system", which lets iOS pick light/dark.

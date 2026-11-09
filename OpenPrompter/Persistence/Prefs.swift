@@ -40,6 +40,13 @@ enum PrefKey: String, CaseIterable {
     case coachMarkPlayShown = "pref.coachMarkPlayShown"
     case coachMarkMirrorShown = "pref.coachMarkMirrorShown"
     case appearance = "pref.appearance"
+    /// macOS: the window floats above other apps (teleprompter over a call
+    /// or a recording app) and snaps to screen and window edges.
+    /// Device-local: a float preference is about one Mac's screen setup.
+    case macFloatWindow = "pref.mac.floatWindow"
+    /// macOS: while floating, keep the window out of screen sharing,
+    /// recordings and screenshots, so a call never shows the script.
+    case macHideFromCapture = "pref.mac.hideFromCapture"
     /// Master toggle for the Bluetooth remote feature (Feature 7).
     /// Default true so once Labs exposes Remote Control, the user gets
     /// keyboard/media-key control immediately without an extra step.
@@ -251,6 +258,8 @@ enum PrefKey: String, CaseIterable {
         case .coachMarkPlayShown: return false
         case .coachMarkMirrorShown: return false
         case .appearance: return Prefs.Appearance.dark.rawValue
+        case .macFloatWindow: return false
+        case .macHideFromCapture: return true
         case .remoteEnabled: return true
         case .useVolumeButtons: return false
         case .labsBluetoothRemote:
