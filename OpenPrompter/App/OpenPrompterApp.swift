@@ -62,6 +62,9 @@ struct OpenPrompterApp: App {
                 .preferredColorScheme(preferredScheme)
                 .onAppear { UbiquitousPrefsMirror.start() }
                 #if os(macOS)
+                // Floor keeps the reading area above the bottom controls;
+                // the ideal size is what a new window opens at.
+                .frame(minWidth: 420, idealWidth: 760, minHeight: 560, idealHeight: 980)
                 .background(MacWindowBehavior(
                     floats: macFloatWindow,
                     hiddenFromCapture: macHideFromCapture
@@ -86,6 +89,11 @@ struct OpenPrompterApp: App {
                 }
         }
         .modelContainer(modelContainer)
+        #if os(macOS)
+        // A prompter reads top to bottom, so open tall rather than at the
+        // default landscape size, where the controls covered the script.
+        .defaultSize(width: 760, height: 980)
+        #endif
         .commands { PrompterCommands() }
         #if os(macOS)
         .commands { MacWindowCommands() }
