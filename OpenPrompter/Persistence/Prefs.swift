@@ -56,6 +56,9 @@ enum PrefKey: String, CaseIterable {
     /// macOS: while floating, keep the window out of screen sharing,
     /// recordings and screenshots, so a call never shows the script.
     case macHideFromCapture = "pref.mac.hideFromCapture"
+    /// Let a Mac, iPad or other iPhone control this device's prompter over
+    /// the local network / peer-to-peer. Off by default; per device.
+    case deviceRemoteHostEnabled = "pref.deviceRemote.hostEnabled"
     /// Master toggle for the Bluetooth remote feature (Feature 7).
     /// Default true so once Labs exposes Remote Control, the user gets
     /// keyboard/media-key control immediately without an extra step.
@@ -274,6 +277,7 @@ enum PrefKey: String, CaseIterable {
         case .appearance: return Prefs.Appearance.dark.rawValue
         case .macFloatWindow: return false
         case .macHideFromCapture: return true
+        case .deviceRemoteHostEnabled: return false
         case .remoteEnabled: return true
         case .useVolumeButtons: return false
         case .labsBluetoothRemote:

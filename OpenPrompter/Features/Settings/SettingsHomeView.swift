@@ -137,6 +137,16 @@ struct SettingsHomeView: View {
                             )
                         }
                     }
+
+                    NavigationLink {
+                        DeviceRemoteSettingsView()
+                    } label: {
+                        settingsRow(
+                            title: "other devices",
+                            subtitle: "control this prompter from your Mac, iPad or iPhone, or control another",
+                            systemImage: "macbook.and.iphone"
+                        )
+                    }
                 }
 
                 Section {

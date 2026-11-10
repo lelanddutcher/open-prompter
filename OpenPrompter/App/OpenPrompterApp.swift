@@ -60,7 +60,12 @@ struct OpenPrompterApp: App {
             RootView()
                 .environment(appState)
                 .preferredColorScheme(preferredScheme)
-                .onAppear { UbiquitousPrefsMirror.start() }
+                .onAppear {
+                    UbiquitousPrefsMirror.start()
+                    if UserDefaults.standard.bool(forKey: PrefKey.deviceRemoteHostEnabled.rawValue) {
+                        DeviceRemoteHost.shared.start()
+                    }
+                }
                 #if os(macOS)
                 // Floor keeps the reading area above the bottom controls;
                 // the ideal size is what a new window opens at.
@@ -103,6 +108,18 @@ struct OpenPrompterApp: App {
         .commands { PrompterCommands() }
         #if os(macOS)
         .commands { MacWindowCommands() }
+        #endif
+
+        #if os(macOS)
+        // Remote control for an iPhone or iPad prompter. Its own window so
+        // it can sit beside the script or on another display.
+        Window("Remote Control", id: DeviceRemoteWindow.id) {
+            NavigationStack { DeviceRemoteControlView() }
+                .environment(appState)
+                .preferredColorScheme(preferredScheme)
+                .frame(minWidth: 380, idealWidth: 420, minHeight: 520, idealHeight: 640)
+        }
+        .defaultSize(width: 420, height: 640)
         #endif
     }
 

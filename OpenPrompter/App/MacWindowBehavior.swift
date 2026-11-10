@@ -223,7 +223,12 @@ final class WindowEdgeSnapper: NSObject {
 }
 
 /// Window menu additions.
+enum DeviceRemoteWindow {
+    static let id = "device-remote"
+}
+
 struct MacWindowCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(PrefKey.macFloatWindow.rawValue) private var floats = false
     @AppStorage(PrefKey.macHideFromCapture.rawValue) private var hideFromCapture = true
 
@@ -237,6 +242,11 @@ struct MacWindowCommands: Commands {
                 NotificationCenter.default.post(name: .prompterMoveUnderCamera, object: nil)
             }
             .keyboardShortcut("u", modifiers: [.command, .option])
+            Divider()
+            Button("Control iPhone or iPad…") {
+                openWindow(id: DeviceRemoteWindow.id)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .option])
         }
     }
 }

@@ -107,6 +107,12 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # Device remote (V4 Design 10): Bonjour + peer-to-peer between the
+        # user's own devices. The prompt appears only when the user turns on
+        # "allow control" or opens "control another device".
+        NSLocalNetworkUsageDescription: "Open Prompter finds your other devices nearby so one can control the prompter on the other. Nothing leaves your devices."
+        NSBonjourServices:
+          - _openprompter._tcp
         NSDocumentsFolderUsageDescription: "Open Prompter reads the markdown files in the folder you pick so they can appear as teleprompter scripts."
         NSCameraUsageDescription: "Open Prompter shows your camera in a small tile or behind the script while you read. Camera footage is never recorded unless you press record."
         # Cross-feature mic copy — V2 Design 01 §"Microphone — cross-feature

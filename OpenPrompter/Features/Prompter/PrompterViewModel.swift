@@ -208,6 +208,13 @@ final class PrompterViewModel {
         // a live measurement per block, estimate by block index vs. total
         // content height. Good enough for teleport — the editor then lets
         // the user adjust.
+        // Measured geometry when the prompter has laid out: the last block
+        // whose top has reached the eye-line. Exact on scripts whose blocks
+        // differ wildly in height, where the estimate below drifts by whole
+        // sections.
+        if blockFrames.count == parsed.blocks.count {
+            return parsed.blocks.indices.last { (blockFrames[$0]?.minY ?? .infinity) <= eyeLine + 1 } ?? 0
+        }
         guard contentHeight > 0 else { return 0 }
         let frac = min(max(eyeLine / contentHeight, 0), 1)
         let idx = Int(frac * Double(parsed.blocks.count))
@@ -465,10 +472,9 @@ final class PrompterViewModel {
     /// Cut the scroll speed by 5 pts/s, clamped to the slider range.
     func speedDown() { setSpeed(speed - 5) }
 
-    /// Move scroll to the next H1/H2 heading below the eye-line. Treats the
-    /// fractional layout (block index / count of total height) the same way
-    /// `currentBlockIndex` does — good enough for the "navigate by section"
-    /// remote action without standing up a full per-block measurement pass.
+    /// Move scroll to the next heading below the eye-line. Uses the measured
+    /// block frames once the prompter has laid out, and the fractional
+    /// estimate (block index / count of total height) before that.
     ///
     /// Heading-less fallback (audit C4): a script with no headings would make
     /// media Next/Prev silently no-op — a remote button that "does nothing
@@ -501,7 +507,31 @@ final class PrompterViewModel {
         }
     }
 
+    /// Scroll to the n-th heading (0-based), as listed by a device remote.
+    func jumpToSection(_ n: Int) {
+        let headings = parsed.blocks.indices.filter { parsed.blocks[$0].isHeading }
+        guard headings.indices.contains(n), contentHeight > 0 else { return }
+        seekToBlockIndex(headings[n])
+    }
+
+    /// Section titles in order, and the one under the eye-line.
+    var sectionTitles: [String] {
+        parsed.blocks.filter(\.isHeading).map(\.text)
+    }
+
+    var currentSectionIndex: Int? {
+        let current = currentBlockIndex
+        let headings = parsed.blocks.indices.filter { parsed.blocks[$0].isHeading }
+        return headings.lastIndex { $0 <= current }
+    }
+
     private func seekToBlockIndex(_ idx: Int) {
+        // Put the block's top on the eye-line (middle of the viewport) when
+        // its position has been measured; otherwise estimate.
+        if let frame = blockFrames[idx], viewportHeight > 0 {
+            scroller.seek(to: frame.minY - viewportHeight * 0.5, maxOffset: maxScrollOffset)
+            return
+        }
         let count = max(parsed.blocks.count, 1)
         let frac = Double(idx) / Double(count)
         let target = CGFloat(frac) * contentHeight

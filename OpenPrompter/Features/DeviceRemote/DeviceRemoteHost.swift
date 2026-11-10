@@ -1,0 +1,221 @@
+//
+//  DeviceRemoteHost.swift
+//  OpenPrompter
+//
+//  The prompter side: when "Allow control from your other devices" is on,
+//  advertise over Bonjour, accept paired controllers, turn their messages
+//  into `RemoteEvent`s on the open prompter's bus, and send back status.
+//
+//  Off by default. Starting the listener is what triggers the iOS
+//  local-network permission prompt, so it only ever appears after the user
+//  turns the feature on.
+//
+
+import Foundation
+import Network
+import Observation
+
+@MainActor
+@Observable
+final class DeviceRemoteHost {
+
+    enum State: Equatable {
+        case off
+        case starting
+        case advertising
+        case failed(String)
+    }
+
+    private(set) var state: State = .off
+    /// Names of controllers connected right now.
+    private(set) var controllers: [String] = []
+    /// The code a controller types to pair. Persisted; resetting it
+    /// disconnects and un-pairs every controller.
+    private(set) var code: String
+    /// The port the listener got. Read by tests that connect over loopback.
+    private(set) var port: NWEndpoint.Port?
+
+    @ObservationIgnored private var listener: NWListener?
+    @ObservationIgnored private var connections: [ObjectIdentifier: Peer] = [:]
+    @ObservationIgnored private var lastStatus: PrompterStatus = .idle
+    @ObservationIgnored private var bus: RemoteEventBus?
+    @ObservationIgnored private var jumpToSection: ((Int) -> Void)?
+    @ObservationIgnored private var advertises = true
+    @ObservationIgnored private let codeAccount: String?
+
+    private final class Peer {
+        let connection: DeviceRemoteConnection
+        var name: String?
+        init(_ connection: DeviceRemoteConnection) { self.connection = connection }
+    }
+
+    /// - Parameter codeAccount: Keychain account for the persisted code; nil
+    ///   keeps the code in memory only (tests).
+    init(codeAccount: String? = "host-code", code: String? = nil) {
+        self.codeAccount = codeAccount
+        if let code {
+            self.code = code
+        } else if let account = codeAccount, let saved = DeviceRemoteKeychain.string(for: account),
+                  DeviceRemotePairing.isValid(saved) {
+            self.code = saved
+        } else {
+            self.code = DeviceRemotePairing.newCode()
+            if let codeAccount { DeviceRemoteKeychain.set(self.code, for: codeAccount) }
+        }
+    }
+
+    static let shared = DeviceRemoteHost()
+
+    // MARK: - Lifecycle
+
+    /// Start listening. `advertise: false` skips Bonjour (loopback tests).
+    func start(advertise: Bool = true) {
+        guard listener == nil else { return }
+        advertises = advertise
+        state = .starting
+        do {
+            let listener = try NWListener(using: .deviceRemote(code: code))
+            if advertise {
+                listener.service = NWListener.Service(
+                    name: DeviceRemoteIdentity.localName,
+                    type: DeviceRemote.serviceType
+                )
+            }
+            listener.stateUpdateHandler = { [weak self] state in
+                MainActor.assumeIsolated { self?.listenerChanged(state) }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                MainActor.assumeIsolated { self?.accept(connection) }
+            }
+            listener.start(queue: .main)
+            self.listener = listener
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+        port = nil
+        connections.values.forEach { $0.connection.close() }
+        connections.removeAll()
+        controllers = []
+        state = .off
+    }
+
+    /// New code: every paired controller must enter the new one.
+    func resetCode() {
+        code = DeviceRemotePairing.newCode()
+        if let codeAccount { DeviceRemoteKeychain.set(code, for: codeAccount) }
+        if listener != nil {
+            stop()
+            start(advertise: advertises)
+        }
+    }
+
+    // MARK: - Prompter wiring
+
+    /// Called by the open prompter. Events go to its bus until `detach()`.
+    func attach(bus: RemoteEventBus, jumpToSection: @escaping (Int) -> Void) {
+        self.bus = bus
+        self.jumpToSection = jumpToSection
+    }
+
+    func detach(bus: RemoteEventBus) {
+        guard self.bus === bus else { return }
+        self.bus = nil
+        jumpToSection = nil
+        update(.idle)
+    }
+
+    /// Send status to every controller when it changed.
+    func update(_ status: PrompterStatus) {
+        guard status != lastStatus else { return }
+        lastStatus = status
+        for peer in connections.values where peer.name != nil {
+            peer.connection.send(.status(status))
+        }
+    }
+
+    // MARK: - Listener
+
+    private func listenerChanged(_ newState: NWListener.State) {
+        switch newState {
+        case .ready:
+            port = listener?.port
+            state = .advertising
+        case .failed(let error):
+            // Most often the network went away; try again shortly.
+            state = .failed(error.localizedDescription)
+            listener?.cancel()
+            listener = nil
+            let advertise = advertises
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, case .failed = self.state else { return }
+                    self.start(advertise: advertise)
+                }
+            }
+        case .cancelled:
+            break
+        default:
+            break
+        }
+    }
+
+    private func accept(_ nwConnection: NWConnection) {
+        // A handful of controllers is plenty; refuse beyond that.
+        guard connections.count < 4 else {
+            nwConnection.cancel()
+            return
+        }
+        let connection = DeviceRemoteConnection(nwConnection)
+        let peer = Peer(connection)
+        let id = ObjectIdentifier(connection)
+        connections[id] = peer
+        connection.start { [weak self] event in
+            self?.handle(event, from: peer, id: id)
+        }
+    }
+
+    private func handle(_ event: DeviceRemoteConnection.Event, from peer: Peer, id: ObjectIdentifier) {
+        switch event {
+        case .ready:
+            break
+        case .message(let message):
+            handle(message, from: peer)
+        case .closed:
+            connections[id] = nil
+            refreshControllers()
+        }
+    }
+
+    private func handle(_ message: DeviceRemoteMessage, from peer: Peer) {
+        switch message {
+        case .hello(let version, let name):
+            guard version == DeviceRemote.protocolVersion else {
+                peer.connection.sendAndClose(.refused(
+                    "This device runs a different version of Open Prompter. Update both devices."
+                ))
+                return
+            }
+            peer.name = name
+            refreshControllers()
+            peer.connection.send(.status(lastStatus))
+        case .event(let event):
+            // Nothing is accepted before hello.
+            guard peer.name != nil else { return }
+            bus?.publish(event)
+        case .jumpToSection(let index):
+            guard peer.name != nil else { return }
+            jumpToSection?(index)
+        case .status, .refused:
+            break   // controller-bound messages; ignore
+        }
+    }
+
+    private func refreshControllers() {
+        controllers = connections.values.compactMap(\.name).sorted()
+    }
+}

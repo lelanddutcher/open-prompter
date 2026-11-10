@@ -26,10 +26,16 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_openprompter._tcp</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Open Prompter shows your camera in a small tile or behind the script while you read. Camera footage is never recorded unless you press record.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>Open Prompter reads the markdown files in the folder you pick so they can appear as teleprompter scripts.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Open Prompter finds your other devices nearby so one can control the prompter on the other. Nothing leaves your devices.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Open Prompter records audio with your video and follows along with your reading on-device. Audio is processed locally and never leaves your device.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

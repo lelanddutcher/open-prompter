@@ -671,6 +671,20 @@ struct TeleprompterView: View {
             }
         }
         .task {
+            // Device remote (V4 Design 10): a paired Mac / iPad / iPhone
+            // drives this prompter through the same bus as every other
+            // remote, and sees its status. Status is sampled at 4 Hz and
+            // only sent when it changed.
+            let host = DeviceRemoteHost.shared
+            let bus = vm.remoteBus
+            host.attach(bus: bus) { index in vm.jumpToSection(index) }
+            while !Task.isCancelled {
+                host.update(deviceRemoteStatus)
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            host.detach(bus: bus)
+        }
+        .task {
             // Listen for file changes while this script is open.
             for await url in appState.watcher.changed {
                 if url == vm.file.url {
@@ -1090,6 +1104,23 @@ struct TeleprompterView: View {
     /// Show the recording chip when Labs is on AND we have a live camera
     /// session — the user can't record without a preview. Mirrors the
     /// roadmap's "recording requires a live camera" gate.
+    /// What a connected device remote shows.
+    private var deviceRemoteStatus: PrompterStatus {
+        var status = PrompterStatus()
+        status.scriptTitle = vm.file.displayName
+        status.sections = vm.sectionTitles
+        status.currentSection = vm.currentSectionIndex
+        status.progress = Double(vm.readFraction)
+        status.isPlaying = vm.isPlaying
+        status.speed = vm.speed
+        status.voiceActive = appState.voiceTracker.isActive
+        status.recordingAvailable = showRecordingChip
+        if case .recording(let startedAt) = appState.recordingState.phase {
+            status.recordingStartedAt = startedAt
+        }
+        return status
+    }
+
     private var showRecordingChip: Bool {
         labsRecording && cameraStyle != .off
     }
