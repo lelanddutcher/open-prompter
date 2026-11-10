@@ -84,6 +84,12 @@ struct OpenPrompterApp: App {
                 // never auto-mounts a black PiP tile. `bootstrapCameraIfNeeded`
                 // guards on `style != .off` internally.
                 .task {
+                    #if DEBUG
+                    // UI tests launch with `-skipPermissionPrimer` so the
+                    // system camera / mic / speech prompts never cover the
+                    // screen they drive.
+                    if ProcessInfo.processInfo.arguments.contains("-skipPermissionPrimer") { return }
+                    #endif
                     await PermissionPrimer.requestAllIfNeeded()
                     await PermissionPrimer.bootstrapCameraIfNeeded(appState.cameraStore)
                 }

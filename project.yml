@@ -227,6 +227,24 @@ targets:
     dependencies:
       - target: OpenPrompter
 
+  # UI smoke tests (XCUITest). iOS-only for the same test-host reason as the
+  # unit tests above. They drive the DEBUG app via launch arguments
+  # (`-skipPermissionPrimer`, `-autoDemo`); see SmokeUITests.swift.
+  OpenPrompterUITests:
+    type: bundle.ui-testing
+    supportedDestinations: [iOS]
+    sources:
+      - path: OpenPrompterUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.openprompter.ios.uitests
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: OpenPrompter
+    dependencies:
+      - target: OpenPrompter
+
   # Apple Watch companion — MOCK-DATA PROTOTYPE. Standalone target with its
   # own scheme so it can be clicked through in the Watch simulator. It is
   # deliberately NOT a dependency or embed of `OpenPrompter`, so the shipping
@@ -263,9 +281,11 @@ schemes:
       targets:
         OpenPrompter: all
         OpenPrompterTests: [test]
+        OpenPrompterUITests: [test]
     test:
       targets:
         - OpenPrompterTests
+        - OpenPrompterUITests
       gatherCoverageData: true
 
   OpenPrompterWatch:

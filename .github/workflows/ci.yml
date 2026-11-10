@@ -51,6 +51,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             -skipPackagePluginValidation
 
+      # Runs every test target in the OpenPrompter scheme: unit tests,
+      # snapshot tests (OpenPrompterTests/Snapshot), and the UI smoke tests
+      # (OpenPrompterUITests). Each attempt writes its own result bundle,
+      # because xcodebuild refuses to overwrite one.
       - name: Test
         run: |
           for attempt in 1 2 3; do
@@ -59,6 +63,7 @@ jobs:
                 -scheme OpenPrompter \
                 -destination "id=${{ steps.sim.outputs.udid }}" \
                 -derivedDataPath build \
+                -resultBundlePath "build/results-$attempt.xcresult" \
                 -enableCodeCoverage YES; then
               exit 0
             fi
@@ -67,6 +72,16 @@ jobs:
             xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
           done
           exit 1
+
+      # Failed snapshot tests attach the actual and reference images to the
+      # result bundle. Open it in Xcode to see the difference.
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: build/results-*.xcresult
+          retention-days: 7
 
   macos:
     runs-on: macos-26

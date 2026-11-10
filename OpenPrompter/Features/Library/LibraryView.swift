@@ -78,6 +78,7 @@ struct LibraryView: View {
                             Image(systemName: "ellipsis.circle")
                                 .foregroundStyle(Theme.fg)
                         }
+                        .accessibilityIdentifier("library.menu")
                     }
                 }
             }
