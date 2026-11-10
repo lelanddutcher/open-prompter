@@ -9,6 +9,11 @@
 //
 
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct PrompterBlockView: View {
     /// The Reading-settings heading look. Raw values match the
@@ -32,14 +37,20 @@ struct PrompterBlockView: View {
     let headingStyle: HeadingStyle
     let textAlignment: TextAlignment
     var prompterFont: PrompterFont = .default
+    /// Width of the script column. When known, a title heading shrinks so
+    /// its longest word fits on one line instead of breaking mid-word
+    /// ("Welcom / e") at large sizes on a phone.
+    var availableWidth: CGFloat?
 
     init(
         block: ScriptBlock,
         fontSize: CGFloat,
         headingStyle: HeadingStyle,
         textAlignment: TextAlignment,
-        prompterFont: PrompterFont = .default
+        prompterFont: PrompterFont = .default,
+        availableWidth: CGFloat? = nil
     ) {
+        self.availableWidth = availableWidth
         self.block = block
         self.fontSize = fontSize
         self.headingStyle = headingStyle
@@ -70,7 +81,7 @@ struct PrompterBlockView: View {
                 // like script section markers, regardless of which body font
                 // the user has picked.
                 Text(text)
-                    .font(.system(size: headingSize(level: level), weight: .heavy, design: .monospaced))
+                    .font(.system(size: Self.titleHeadingSize(level: level, fontSize: fontSize, text: text, availableWidth: availableWidth), weight: .heavy, design: .monospaced))
                     .tracking(-fontSize * 0.02)
                     .foregroundStyle(Theme.fg)
                     .multilineTextAlignment(textAlignment)
@@ -177,13 +188,34 @@ struct PrompterBlockView: View {
         }
     }
 
-    private func headingSize(level: Int) -> CGFloat {
+    /// Title-style heading size: 1.45× / 1.25× / 1.1× the body size by
+    /// level, capped at 180, and — when the column width is known — no
+    /// larger than lets the longest word fit on one line. Never below 0.7×
+    /// the body size; a word that still doesn't fit wraps as before.
+    static func titleHeadingSize(level: Int, fontSize: CGFloat, text: String, availableWidth: CGFloat?) -> CGFloat {
         let multiplier: CGFloat
         switch level {
         case 1: multiplier = 1.45
         case 2: multiplier = 1.25
         default: multiplier = 1.1
         }
-        return min(fontSize * multiplier, 180)
+        let base = min(fontSize * multiplier, 180)
+        guard let availableWidth, availableWidth > 0 else { return base }
+        let longestWord = text.split(whereSeparator: \.isWhitespace).map(\.count).max() ?? 0
+        guard longestWord > 0 else { return base }
+        let fitting = availableWidth / (CGFloat(longestWord) * monospacedAdvance)
+        return min(base, max(fitting, fontSize * 0.7))
     }
+
+    /// Advance of one heavy monospaced glyph per point of font size.
+    static let monospacedAdvance: CGFloat = {
+        #if os(macOS)
+        let font = NSFont.monospacedSystemFont(ofSize: 100, weight: .heavy)
+        let width = ("M" as NSString).size(withAttributes: [.font: font]).width
+        #else
+        let font = UIFont.monospacedSystemFont(ofSize: 100, weight: .heavy)
+        let width = ("M" as NSString).size(withAttributes: [.font: font]).width
+        #endif
+        return width / 100
+    }()
 }

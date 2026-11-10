@@ -55,12 +55,16 @@ struct EditorToolsBar: View {
                 }
                 .padding(.horizontal, 8)
             }
+            // The buttons scroll under a hard edge, so the stats never sit
+            // on top of a half-visible button on a narrow phone.
+            .clipped()
+            Rectangle().fill(Theme.border).frame(width: 1, height: 20)
             Text(statsLine(outline))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(Theme.muted)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.trailing, 12)
+                .padding(.horizontal, 10)
                 .accessibilityLabel(statsAccessibility(outline))
         }
         .frame(height: 44)
@@ -231,7 +235,8 @@ struct EditorPreviewPane: View {
                                     fontSize: fontSize,
                                     headingStyle: PrompterBlockView.HeadingStyle(prefValue: headingStyleRaw),
                                     textAlignment: PrompterBlockView.textAlignment(prefValue: textAlignmentRaw),
-                                    prompterFont: PrompterFont(rawValue: prompterFontRaw) ?? .default
+                                    prompterFont: PrompterFont(rawValue: prompterFontRaw) ?? .default,
+                                    availableWidth: layout.columnWidth * scale
                                 )
                                 .id(index)
                             }

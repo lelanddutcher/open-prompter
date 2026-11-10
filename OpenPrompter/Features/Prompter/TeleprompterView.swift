@@ -1035,7 +1035,9 @@ struct TeleprompterView: View {
             fontSize: vm.fontSize,
             headingStyle: PrompterBlockView.HeadingStyle(prefValue: headingStyleRaw),
             textAlignment: PrompterBlockView.textAlignment(prefValue: textAlignmentRaw),
-            prompterFont: prompterFont
+            prompterFont: prompterFont,
+            availableWidth: prompterViewportWidth > 0
+                ? scriptColumnWidth(viewportWidth: prompterViewportWidth) : nil
         )
     }
 
