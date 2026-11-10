@@ -59,6 +59,14 @@ struct ScriptEditorSheet: View {
     @State private var error: String?
     @State private var confirmDiscard: Bool = false
     @State private var pendingFocusOffset: Int?
+    @State private var cursorOffset: Int = 0
+    @State private var insertRequest: String?
+
+    // MARK: Writing tools state
+    @State private var showOutline: Bool = false
+    @State private var showPreview: Bool = false
+    @State private var pendingTemplate: ScriptTemplate?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     // MARK: Format state
     @State private var runController: FormatRunController?
@@ -111,14 +119,16 @@ struct ScriptEditorSheet: View {
                             )
                         }
 
-                        TeleportingTextEditor(
-                            text: $text,
-                            focusOffset: $pendingFocusOffset
+                        editorArea
+
+                        EditorToolsBar(
+                            text: text,
+                            showPreview: $showPreview,
+                            onOutline: { showOutline = true },
+                            onTemplate: { chooseTemplate($0) },
+                            onSnippet: { insertSnippet($0) }
                         )
-                        .background(Theme.bg)
                         .disabled(isFormatting)
-                        .opacity(isFormatting ? 0.35 : 1)
-                        .overlay { streamingOverlay }
 
                         if let error {
                             Text(error)
@@ -192,6 +202,25 @@ struct ScriptEditorSheet: View {
             .sheet(isPresented: $showPromptEditor) {
                 FormatPromptEditorSheet(store: presetStore)
             }
+            .sheet(isPresented: $showOutline) {
+                ScriptOutlineSheet(text: $text) { offset in
+                    pendingFocusOffset = offset
+                }
+            }
+            .confirmationDialog(
+                "Replace the script with this template?",
+                isPresented: Binding(
+                    get: { pendingTemplate != nil },
+                    set: { if !$0 { pendingTemplate = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingTemplate
+            ) { template in
+                Button("Replace", role: .destructive) { applyTemplate(template) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Your current text is replaced. Cancel the editor afterwards to keep the file unchanged.")
+            }
             .alert(
                 "Apple Intelligence is off",
                 isPresented: $appleIntelligenceHintVisible,
@@ -199,6 +228,65 @@ struct ScriptEditorSheet: View {
                 message: { Text(formatAvailability.userFixHint) }
             )
         }
+    }
+
+    // MARK: - Editor + preview
+
+    /// Side by side when there is room (iPad, Mac); on iPhone the preview
+    /// replaces the editor while it is on.
+    private var isWide: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return horizontalSizeClass == .regular
+        #endif
+    }
+
+    @ViewBuilder
+    private var editorArea: some View {
+        let editor = TeleportingTextEditor(
+            text: $text,
+            focusOffset: $pendingFocusOffset,
+            cursorOffset: $cursorOffset,
+            insertRequest: $insertRequest
+        )
+        .background(Theme.bg)
+        .disabled(isFormatting)
+        .opacity(isFormatting ? 0.35 : 1)
+        .overlay { streamingOverlay }
+
+        if showPreview && isWide {
+            HStack(spacing: 0) {
+                editor
+                Rectangle().fill(Theme.border).frame(width: 1)
+                EditorPreviewPane(text: text, cursorOffset: cursorOffset)
+            }
+        } else if showPreview {
+            EditorPreviewPane(text: text, cursorOffset: cursorOffset)
+        } else {
+            editor
+        }
+    }
+
+    // MARK: - Writing tools
+
+    private func insertSnippet(_ snippet: EditorSnippet) {
+        if showPreview && !isWide { showPreview = false }
+        insertRequest = snippet.insertion(in: text, at: cursorOffset)
+    }
+
+    /// An empty or untouched new script takes the template straight away;
+    /// anything else asks first.
+    private func chooseTemplate(_ template: ScriptTemplate) {
+        let untouched = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || ScriptOutline.wordCount(of: text) <= 12
+        if untouched { applyTemplate(template) } else { pendingTemplate = template }
+    }
+
+    private func applyTemplate(_ template: ScriptTemplate) {
+        let title = ScriptOutline(source: text).sections.first?.title ?? file.displayName
+        text = template.render(title: title)
+        pendingFocusOffset = 0
     }
 
     // MARK: - Format toolbar item
@@ -429,6 +517,10 @@ struct ScriptEditorSheet: View {
 private struct TeleportingTextEditor: UIViewRepresentable {
     @Binding var text: String
     @Binding var focusOffset: Int?
+    /// Where the cursor is, as a UTF-16 offset. Written by the view.
+    @Binding var cursorOffset: Int
+    /// Text to type at the cursor; the view clears it once inserted.
+    @Binding var insertRequest: String?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -459,6 +551,19 @@ private struct TeleportingTextEditor: UIViewRepresentable {
                 self.focusOffset = nil
             }
         }
+        if let insertion = insertRequest {
+            DispatchQueue.main.async {
+                self.insertRequest = nil
+                // `replace(_:withText:)` goes through the text input system,
+                // so the insert lands on the undo stack like typing does.
+                if let range = tv.selectedTextRange {
+                    tv.replace(range, withText: insertion)
+                } else {
+                    tv.text.append(insertion)
+                }
+                self.text = tv.text
+            }
+        }
     }
 
     private func applyFocus(_ tv: UITextView, offset rawOffset: Int) {
@@ -481,6 +586,11 @@ private struct TeleportingTextEditor: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text
         }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            let offset = textView.selectedRange.location
+            DispatchQueue.main.async { self.parent.cursorOffset = offset }
+        }
     }
 }
 #else
@@ -491,6 +601,8 @@ import AppKit
 private struct TeleportingTextEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var focusOffset: Int?
+    @Binding var cursorOffset: Int
+    @Binding var insertRequest: String?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -527,6 +639,13 @@ private struct TeleportingTextEditor: NSViewRepresentable {
                 self.focusOffset = nil
             }
         }
+        if let insertion = insertRequest {
+            DispatchQueue.main.async {
+                self.insertRequest = nil
+                tv.insertText(insertion, replacementRange: tv.selectedRange())
+                self.text = tv.string
+            }
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -536,6 +655,12 @@ private struct TeleportingTextEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView else { return }
             parent.text = tv.string
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            let offset = tv.selectedRange().location
+            DispatchQueue.main.async { self.parent.cursorOffset = offset }
         }
     }
 }

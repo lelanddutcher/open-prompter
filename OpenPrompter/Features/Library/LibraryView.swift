@@ -15,6 +15,7 @@ struct LibraryView: View {
     @Environment(AppState.self) private var state
     @State private var isCreating: Bool = false
     @State private var newScriptName: String = ""
+    @State private var choosingTemplate: Bool = false
     @State private var createError: String?
     @State private var showSettings: Bool = false
     @State private var showFolderPicker: Bool = false
@@ -84,10 +85,16 @@ struct LibraryView: View {
                 TextField("launch-announcement", text: $newScriptName)
                     .noAutocapitalization()
                     .autocorrectionDisabled()
-                Button("Create") { createScript() }
+                Button("Next") { chooseTemplate() }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("A new .md file will be created in your folder.")
+            }
+            .confirmationDialog("Start from", isPresented: $choosingTemplate, titleVisibility: .visible) {
+                ForEach(ScriptTemplate.all) { template in
+                    Button(template.name) { createScript(template: template) }
+                }
+                Button("Cancel", role: .cancel) {}
             }
             .alert("Couldn't create script", isPresented: .constant(createError != nil), presenting: createError) { _ in
                 Button("OK") { createError = nil }
@@ -196,7 +203,15 @@ struct LibraryView: View {
         isCreating = true
     }
 
-    private func createScript() {
+    private func chooseTemplate() {
+        guard !newScriptName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            createError = "Please enter a filename."
+            return
+        }
+        choosingTemplate = true
+    }
+
+    private func createScript(template: ScriptTemplate) {
         let trimmed = newScriptName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             createError = "Please enter a filename."
@@ -209,18 +224,8 @@ struct LibraryView: View {
         let filename = trimmed.hasSuffix(".md") ? trimmed : trimmed + ".md"
         let url = folder.appendingPathComponent(filename)
 
-        // Default body — follows the design language script-shape convention.
-        let body = """
-        # \(trimmed.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " "))
-
-        INT. LOCATION — TIME
-
-        Your first line goes here.
-
-        [ beat ]
-
-        Keep writing.
-        """
+        let title = trimmed.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+        let body = template.render(title: title)
 
         do {
             try Data(body.utf8).write(to: url, options: [.atomic])
