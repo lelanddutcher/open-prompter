@@ -15,6 +15,7 @@ struct EditorToolsBar: View {
     let text: String
     @Binding var showPreview: Bool
     let onOutline: () -> Void
+    let onHistory: () -> Void
     let onTemplate: (ScriptTemplate) -> Void
     let onSnippet: (EditorSnippet) -> Void
 
@@ -29,6 +30,7 @@ struct EditorToolsBar: View {
                         systemImage: showPreview ? "eye.slash" : "eye",
                         tint: showPreview ? Theme.green : Theme.fg
                     ) { showPreview.toggle() }
+                    toolButton("History", systemImage: "clock.arrow.circlepath", action: onHistory)
                     Menu {
                         ForEach(ScriptTemplate.all) { template in
                             Button {
@@ -198,6 +200,7 @@ struct EditorPreviewPane: View {
 
     @AppStorage(PrefKey.headingStyle.rawValue) private var headingStyleRaw = "title"
     @AppStorage(PrefKey.textAlignment.rawValue) private var textAlignmentRaw = "center"
+    @AppStorage(PrefKey.prompterFont.rawValue) private var prompterFontRaw = PrompterFont.default.rawValue
     @State private var parsed: ParsedScript?
 
     /// Smaller than the prompter's reading size so a useful amount fits
@@ -210,11 +213,12 @@ struct EditorPreviewPane: View {
                 LazyVStack(alignment: .leading, spacing: fontSize * 0.6) {
                     if let parsed {
                         ForEach(Array(parsed.blocks.enumerated()), id: \.offset) { index, block in
-                            EditorPreviewBlock(
+                            PrompterBlockView(
                                 block: block,
                                 fontSize: fontSize,
-                                headingStyleRaw: headingStyleRaw,
-                                textAlignmentRaw: textAlignmentRaw
+                                headingStyle: PrompterBlockView.HeadingStyle(prefValue: headingStyleRaw),
+                                textAlignment: PrompterBlockView.textAlignment(prefValue: textAlignmentRaw),
+                                prompterFont: PrompterFont(rawValue: prompterFontRaw) ?? .default
                             )
                             .id(index)
                         }
@@ -261,40 +265,3 @@ struct EditorPreviewPane: View {
     }
 }
 
-/// Stand-in until the prompter's own block view is shared; same shapes,
-/// system font.
-private struct EditorPreviewBlock: View {
-    let block: ScriptBlock
-    let fontSize: CGFloat
-    let headingStyleRaw: String
-    let textAlignmentRaw: String
-
-    private var alignment: TextAlignment { textAlignmentRaw == "leading" ? .leading : .center }
-    private var frame: Alignment { textAlignmentRaw == "leading" ? .leading : .center }
-
-    var body: some View {
-        switch block {
-        case .heading(_, let text):
-            Text(text)
-                .font(.system(size: headingStyleRaw == "label" ? max(fontSize * 0.42, 12) : fontSize * 1.25,
-                              weight: .heavy, design: .monospaced))
-                .foregroundStyle(headingStyleRaw == "label" ? Theme.green : Theme.fg)
-                .multilineTextAlignment(alignment)
-                .frame(maxWidth: .infinity, alignment: frame)
-        case .cue(let text):
-            Text(verbatim: text)
-                .font(.system(size: max(fontSize * 0.6, 12)).italic())
-                .foregroundStyle(Theme.amber)
-                .frame(maxWidth: .infinity, alignment: frame)
-        case .paragraph(let styled), .bullet(let styled), .numbered(_, let styled):
-            styled.runs.reduce(Text(verbatim: "")) { result, run in
-                let font = Font.system(size: run.cue ? fontSize * 0.8 : fontSize, weight: run.bold ? .bold : .regular)
-                return result + Text(verbatim: run.text)
-                    .font((run.italic || run.cue) ? font.italic() : font)
-                    .foregroundStyle(run.cue ? Theme.amber : Theme.fg)
-            }
-            .multilineTextAlignment(alignment)
-            .frame(maxWidth: .infinity, alignment: frame)
-        }
-    }
-}

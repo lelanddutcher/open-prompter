@@ -64,6 +64,7 @@ struct ScriptEditorSheet: View {
 
     // MARK: Writing tools state
     @State private var showOutline: Bool = false
+    @State private var showHistory: Bool = false
     @State private var showPreview: Bool = false
     @State private var pendingTemplate: ScriptTemplate?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -125,6 +126,7 @@ struct ScriptEditorSheet: View {
                             text: text,
                             showPreview: $showPreview,
                             onOutline: { showOutline = true },
+                            onHistory: { showHistory = true },
                             onTemplate: { chooseTemplate($0) },
                             onSnippet: { insertSnippet($0) }
                         )
@@ -202,6 +204,12 @@ struct ScriptEditorSheet: View {
             .sheet(isPresented: $showPromptEditor) {
                 FormatPromptEditorSheet(store: presetStore)
             }
+            .sheet(isPresented: $showHistory) {
+                ScriptHistorySheet(scriptKey: historyKey, currentText: text) { restored in
+                    snapshot(text, label: "Before restore")
+                    text = restored
+                }
+            }
             .sheet(isPresented: $showOutline) {
                 ScriptOutlineSheet(text: $text) { offset in
                     pendingFocusOffset = offset
@@ -269,6 +277,15 @@ struct ScriptEditorSheet: View {
     }
 
     // MARK: - Writing tools
+
+    private var historyKey: String { ScriptHistoryStore.key(for: file.url) }
+
+    /// Paragraph-level history. Identical text writes nothing, so calling
+    /// this on every open and save is cheap.
+    private func snapshot(_ source: String, label: String) {
+        guard !source.isEmpty else { return }
+        try? ScriptHistoryStore.shared.saveSnapshot(scriptKey: historyKey, text: source, label: label)
+    }
 
     private func insertSnippet(_ snippet: EditorSnippet) {
         if showPreview && !isWide { showPreview = false }
@@ -476,6 +493,7 @@ struct ScriptEditorSheet: View {
             original = cached
             error = nil
             pendingFocusOffset = initialOffset
+            snapshot(cached, label: "Opened")
             return
         }
 
@@ -485,6 +503,7 @@ struct ScriptEditorSheet: View {
             original = contents
             error = nil
             pendingFocusOffset = initialOffset
+            snapshot(contents, label: "Opened")
         } catch {
             self.error = error.localizedDescription
         }
@@ -497,6 +516,8 @@ struct ScriptEditorSheet: View {
             try await FileCoordinatorReader.writeAsync(text, to: file.url)
             original = text
             error = nil
+            snapshot(text, label: "Saved")
+            try? ScriptHistoryStore.shared.prune(scriptKey: historyKey, keep: 200)
             // If this save committed a formatted result, drop the crash stash
             // (the pre-format source is now the history the user chose). Undo
             // remains available in-memory until the sheet dismisses.
