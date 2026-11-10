@@ -127,6 +127,63 @@ final class ScriptOutlineTests: XCTestCase {
         XCTAssertTrue(result.hasPrefix("Note to self.\n\n## B"), result)
     }
 
+    private let nested = """
+    ## A
+
+    a
+
+    ### A1
+
+    a1
+
+    ## B
+
+    b
+
+    ### B1
+
+    b1
+
+    ### B2
+
+    b2
+
+    ## C
+
+    c
+    """
+
+    func testMovingAParentCarriesItsSubsections() {
+        let outline = ScriptOutline(source: nested)
+        XCTAssertEqual(outline.sections.map(\.title), ["A", "A1", "B", "B1", "B2", "C"])
+        // Drag "B" (2) above "A" (0).
+        let result = ScriptOutline(source: outline.moving(fromOffsets: [2], toOffset: 0))
+        XCTAssertEqual(result.sections.map(\.title), ["B", "B1", "B2", "A", "A1", "C"])
+    }
+
+    func testDropInsideAnotherSectionsSubsectionsLandsAfterThem() {
+        let outline = ScriptOutline(source: nested)
+        // Drag "C" (5) to between "B1" and "B2" (destination 4): it must not
+        // split B; it lands after B's subsections, which is where it already is.
+        let result = ScriptOutline(source: outline.moving(fromOffsets: [5], toOffset: 4))
+        XCTAssertEqual(result.sections.map(\.title), ["A", "A1", "B", "B1", "B2", "C"])
+        // Drag "A" (0) to between "B" and "B1" (destination 3): lands after B2.
+        let moved = ScriptOutline(source: outline.moving(fromOffsets: [0], toOffset: 3))
+        XCTAssertEqual(moved.sections.map(\.title), ["B", "B1", "B2", "A", "A1", "C"])
+    }
+
+    func testSubsectionStillMovesOnItsOwn() {
+        let outline = ScriptOutline(source: nested)
+        // Drag "B2" (4) above "B1" (3).
+        let result = ScriptOutline(source: outline.moving(fromOffsets: [4], toOffset: 3))
+        XCTAssertEqual(result.sections.map(\.title), ["A", "A1", "B", "B2", "B1", "C"])
+    }
+
+    func testDropIntoOwnSubsectionsIsANoOp() {
+        let outline = ScriptOutline(source: nested)
+        XCTAssertEqual(outline.moving(fromOffsets: [2], toOffset: 4), nested)
+    }
+
     // MARK: - Templates and snippets
 
     func testTemplatesRenderTitleAndParseIntoSections() {

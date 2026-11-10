@@ -99,16 +99,44 @@ struct ScriptOutline: Equatable {
         sections.last { $0.range.location <= offset }
     }
 
+    /// Index one past the last subsection of `index`: the sections after it
+    /// with a deeper heading level belong to it.
+    func subtreeEnd(of index: Int) -> Int {
+        var end = index + 1
+        while end < sections.count, sections[end].level > sections[index].level { end += 1 }
+        return end
+    }
+
     /// The source with sections reordered, in `List.onMove` terms. Each
-    /// section moves as one block of text; a section that had no blank line
-    /// after it (the last one, typically) gets one so headings never run
-    /// into the previous paragraph.
+    /// section moves as one block of text and takes its subsections with
+    /// it, so dragging a `##` carries its `###`s. A drop inside another
+    /// section's subsections lands after them, keeping the hierarchy
+    /// intact. A section that had no blank line after it gets one so
+    /// headings never run into the previous paragraph.
     func moving(fromOffsets source: IndexSet, toOffset destination: Int) -> String {
+        var expanded = IndexSet()
+        for index in source where sections.indices.contains(index) {
+            expanded.insert(integersIn: index..<subtreeEnd(of: index))
+        }
+        guard let movedLevel = source.compactMap({ sections.indices.contains($0) ? sections[$0].level : nil }).min()
+        else { return self.source }
+        var destination = min(max(destination, 0), sections.count)
+        while destination < sections.count,
+              sections[destination].level > movedLevel,
+              !expanded.contains(destination) {
+            destination += 1
+        }
+        // Dropping a section into its own subsections changes nothing.
+        if let first = expanded.first, destination > first, destination <= (expanded.last ?? first),
+           expanded.contains(destination) {
+            return self.source
+        }
+
         let ns = self.source as NSString
         var chunks = sections.map { ns.substring(with: $0.range) }
-        let moved = source.sorted().map { chunks[$0] }
-        for index in source.sorted(by: >) { chunks.remove(at: index) }
-        let insertAt = destination - source.filter { $0 < destination }.count
+        let moved = expanded.sorted().map { chunks[$0] }
+        for index in expanded.sorted(by: >) { chunks.remove(at: index) }
+        let insertAt = destination - expanded.filter { $0 < destination }.count
         chunks.insert(contentsOf: moved, at: insertAt)
 
         for i in chunks.indices where i < chunks.count - 1 {
