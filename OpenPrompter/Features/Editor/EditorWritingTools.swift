@@ -191,61 +191,77 @@ struct ScriptOutlineSheet: View {
 
 // MARK: - Live preview
 
+/// The prompter's text column at the moment the editor opened.
+struct PrompterPreviewLayout: Equatable {
+    var columnWidth: CGFloat
+    var fontSize: CGFloat
+
+    static let typical = PrompterPreviewLayout(columnWidth: 560, fontSize: 48)
+}
+
 /// The script as the prompter will show it, with the current display
-/// settings, scrolled to the section the cursor is in. Line breaks here
-/// match the prompter's, which is what sets the reader's cadence.
+/// settings, scrolled to the section the cursor is in.
+///
+/// Every size in `PrompterBlockView` is proportional to the font size, so
+/// rendering at `fontSize × k` in a column `columnWidth × k` wide breaks
+/// lines in the same places as the prompter. That is what sets the
+/// reader's cadence, so it is the point of the preview.
 struct EditorPreviewPane: View {
     let text: String
     let cursorOffset: Int
+    let layout: PrompterPreviewLayout
 
     @AppStorage(PrefKey.headingStyle.rawValue) private var headingStyleRaw = "title"
     @AppStorage(PrefKey.textAlignment.rawValue) private var textAlignmentRaw = "center"
     @AppStorage(PrefKey.prompterFont.rawValue) private var prompterFontRaw = PrompterFont.default.rawValue
     @State private var parsed: ParsedScript?
 
-    /// Smaller than the prompter's reading size so a useful amount fits
-    /// beside the editor; line shapes scale with it.
-    private let fontSize: CGFloat = 26
-
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: fontSize * 0.6) {
-                    if let parsed {
-                        ForEach(Array(parsed.blocks.enumerated()), id: \.offset) { index, block in
-                            PrompterBlockView(
-                                block: block,
-                                fontSize: fontSize,
-                                headingStyle: PrompterBlockView.HeadingStyle(prefValue: headingStyleRaw),
-                                textAlignment: PrompterBlockView.textAlignment(prefValue: textAlignmentRaw),
-                                prompterFont: PrompterFont(rawValue: prompterFontRaw) ?? .default
-                            )
-                            .id(index)
+        GeometryReader { geo in
+            let available = max(1, geo.size.width - 32)
+            let scale = min(1, available / max(1, layout.columnWidth))
+            let fontSize = layout.fontSize * scale
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .center, spacing: fontSize * 0.45) {
+                        if let parsed {
+                            ForEach(Array(parsed.blocks.enumerated()), id: \.offset) { index, block in
+                                PrompterBlockView(
+                                    block: block,
+                                    fontSize: fontSize,
+                                    headingStyle: PrompterBlockView.HeadingStyle(prefValue: headingStyleRaw),
+                                    textAlignment: PrompterBlockView.textAlignment(prefValue: textAlignmentRaw),
+                                    prompterFont: PrompterFont(rawValue: prompterFontRaw) ?? .default
+                                )
+                                .id(index)
+                            }
                         }
                     }
+                    .frame(width: layout.columnWidth * scale)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
                 }
-                .padding(20)
-            }
-            .background(Color.black)
-            .task(id: text) {
-                // Debounce: parse once typing pauses.
-                try? await Task.sleep(nanoseconds: 150_000_000)
-                guard !Task.isCancelled else { return }
-                let source = text
-                let rules: StrippingRules = .resolved(
-                    aggressive: Prefs.aggressiveStripping,
-                    stageDirections: Prefs.stageDirectionStyle
-                )
-                parsed = await Task.detached(priority: .userInitiated) {
-                    MarkdownCleaner.clean(text: source, rules: rules)
-                }.value
-            }
-            .onChange(of: currentHeadingBlock) { _, index in
-                guard let index else { return }
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    proxy.scrollTo(index, anchor: .top)
+                .onChange(of: currentHeadingBlock) { _, index in
+                    guard let index else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(index, anchor: .top)
+                    }
                 }
             }
+        }
+        .background(Color.black)
+        .task(id: text) {
+            // Debounce: parse once typing pauses.
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled else { return }
+            let source = text
+            let rules: StrippingRules = .resolved(
+                aggressive: Prefs.aggressiveStripping,
+                stageDirections: Prefs.stageDirectionStyle
+            )
+            parsed = await Task.detached(priority: .userInitiated) {
+                MarkdownCleaner.clean(text: source, rules: rules)
+            }.value
         }
     }
 

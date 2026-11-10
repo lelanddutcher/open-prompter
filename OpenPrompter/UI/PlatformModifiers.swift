@@ -72,3 +72,16 @@ extension ToolbarItemPlacement {
         #endif
     }
 }
+
+extension View {
+    /// The script editor wants a large sheet on iPad so the live preview can
+    /// sit beside the text; the default form sheet is too narrow for both.
+    @ViewBuilder
+    func editorSheetSizing() -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            self.presentationSizing(.page)
+        } else {
+            self
+        }
+    }
+}

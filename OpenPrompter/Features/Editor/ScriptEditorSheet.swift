@@ -32,6 +32,9 @@ struct ScriptEditorSheet: View {
     let cachedSource: String?
     let initialOffset: Int
     let onSaved: () -> Void
+    /// The prompter's column width and font size, so the preview wraps
+    /// lines where the prompter will. Nil uses a typical layout.
+    let previewLayout: PrompterPreviewLayout?
 
     /// The on-device formatter. Injected so previews / tests can pass a mock;
     /// production builds resolve it from the factory (real on iOS 26+, noop
@@ -43,8 +46,10 @@ struct ScriptEditorSheet: View {
         cachedSource: String?,
         initialOffset: Int,
         onSaved: @escaping () -> Void,
+        previewLayout: PrompterPreviewLayout? = nil,
         formatter: (any ScriptFormatting)? = nil
     ) {
+        self.previewLayout = previewLayout
         self.file = file
         self.cachedSource = cachedSource
         self.initialOffset = initialOffset
@@ -67,7 +72,6 @@ struct ScriptEditorSheet: View {
     @State private var showHistory: Bool = false
     @State private var showPreview: Bool = false
     @State private var pendingTemplate: ScriptTemplate?
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     // MARK: Format state
     @State private var runController: FormatRunController?
@@ -242,16 +246,23 @@ struct ScriptEditorSheet: View {
 
     /// Side by side when there is room (iPad, Mac); on iPhone the preview
     /// replaces the editor while it is on.
-    private var isWide: Bool {
-        #if os(macOS)
-        return true
-        #else
-        return horizontalSizeClass == .regular
-        #endif
+    @State private var editorWidth: CGFloat = 0
+
+    private var isWide: Bool { editorWidth >= 640 }
+
+    private var editorArea: some View {
+        editorContent
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { editorWidth = geo.size.width }
+                        .onChange(of: geo.size.width) { _, new in editorWidth = new }
+                }
+            )
     }
 
     @ViewBuilder
-    private var editorArea: some View {
+    private var editorContent: some View {
         let editor = TeleportingTextEditor(
             text: $text,
             focusOffset: $pendingFocusOffset,
@@ -267,10 +278,10 @@ struct ScriptEditorSheet: View {
             HStack(spacing: 0) {
                 editor
                 Rectangle().fill(Theme.border).frame(width: 1)
-                EditorPreviewPane(text: text, cursorOffset: cursorOffset)
+                EditorPreviewPane(text: text, cursorOffset: cursorOffset, layout: previewLayout ?? .typical)
             }
         } else if showPreview {
-            EditorPreviewPane(text: text, cursorOffset: cursorOffset)
+            EditorPreviewPane(text: text, cursorOffset: cursorOffset, layout: previewLayout ?? .typical)
         } else {
             editor
         }

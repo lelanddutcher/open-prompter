@@ -157,6 +157,7 @@ struct TeleprompterView: View {
     // Stored VM state would go stale because Settings is presented modally
     // from the library, not the prompter.
     @AppStorage(PrefKey.prompterFont.rawValue) private var prompterFontRaw: String = PrompterFont.default.rawValue
+    @State private var prompterViewportWidth: CGFloat = 0
     private var prompterFont: PrompterFont {
         PrompterFont(rawValue: prompterFontRaw) ?? .default
     }
@@ -931,6 +932,12 @@ struct TeleprompterView: View {
         max(560, CGFloat(vm.fontSize) * 12)
     }
 
+    /// Width the script column actually gets, so the editor preview can
+    /// wrap lines exactly where the prompter does.
+    private func scriptColumnWidth(viewportWidth: CGFloat) -> CGFloat {
+        min(max(0, viewportWidth - 48), scriptColumnMaxWidth)
+    }
+
     @ViewBuilder
     private var scrollingText: some View {
         GeometryReader { geo in
@@ -993,7 +1000,13 @@ struct TeleprompterView: View {
             // natively would race the offset shift and leave the user
             // unable to scrub back to earlier sections after long auto-scroll.
             .scrollDisabled(true)
-            .onAppear { vm.viewportHeight = geo.size.height }
+            .onAppear {
+                vm.viewportHeight = geo.size.height
+                prompterViewportWidth = geo.size.width
+            }
+            .onChange(of: geo.size.width) { _, new in
+                prompterViewportWidth = new
+            }
             .onChange(of: geo.size.height) { _, new in
                 vm.viewportHeight = new
             }
@@ -1348,8 +1361,13 @@ struct TeleprompterView: View {
                 initialOffset: vm.sourceOffsetForCurrentView(),
                 onSaved: {
                     Task { await vm.reload() }
-                }
+                },
+                previewLayout: PrompterPreviewLayout(
+                    columnWidth: scriptColumnWidth(viewportWidth: prompterViewportWidth),
+                    fontSize: CGFloat(vm.fontSize)
+                )
             )
+            .editorSheetSizing()
         }
         // Refresh the "x min ago" label once a minute while visible.
         .task {

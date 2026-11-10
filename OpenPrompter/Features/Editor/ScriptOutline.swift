@@ -43,8 +43,18 @@ struct ScriptOutline: Equatable {
     let sections: [Section]
 
     var totalWordCount: Int {
-        Self.wordCount(of: (source as NSString).substring(with: preambleRange))
+        let preamble = (source as NSString).substring(with: preambleRange)
+        return Self.wordCount(of: Self.removingFrontmatter(preamble))
             + sections.reduce(0) { $0 + $1.wordCount }
+    }
+
+    /// YAML front matter (`---` … `---` at the very top) is metadata, not
+    /// something the reader says.
+    static func removingFrontmatter(_ text: String) -> String {
+        guard text.hasPrefix("---\n") else { return text }
+        let rest = text.dropFirst(4)
+        guard let close = rest.range(of: "\n---", options: []) else { return text }
+        return String(rest[close.upperBound...])
     }
 
     init(source: String) {

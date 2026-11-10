@@ -84,6 +84,11 @@ final class ScriptOutlineTests: XCTestCase {
         XCTAssertEqual(outline.sections[3].wordCount, 5)   // "Point it at a folder."
     }
 
+    func testFrontmatterDoesNotCount() {
+        let outline = ScriptOutline(source: "---\ntitle: Demo\ntags:\n  - a\n---\n\nHello there.\n\n## A\n\nOne two.")
+        XCTAssertEqual(outline.totalWordCount, 4)
+    }
+
     func testReadTime() {
         let outline = ScriptOutline(source: "## A\n\n" + Array(repeating: "word", count: 150).joined(separator: " "))
         XCTAssertEqual(outline.sections[0].readSeconds(wordsPerMinute: 150), 60)
