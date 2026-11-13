@@ -18,9 +18,7 @@
 
 import SwiftUI
 #if canImport(UIKit)
-#if canImport(UIKit)
 import UIKit
-#endif
 #endif
 
 struct OpenPrompterLogo: View {
@@ -197,73 +195,14 @@ struct OpenPrompterLogo: View {
         return p
     }()
 
+    /// The right bracket is the left one mirrored across the 702-wide
+    /// viewBox. The original SVG drew it 9 units lower than the left, with
+    /// tighter 32.77 corners instead of 36; the corrected mark (2026-11-13)
+    /// makes the two brackets identical, so derive it instead of copying.
     private static let rightBracketPath: Path = {
-        var p = Path()
-        p.move(to: CGPoint(x: 702, y: 72))
-        // v498.23 — to (702, 570.23)
-        p.addLine(to: CGPoint(x: 702, y: 570.23))
-        // c0,18.1, -14.67,32.77, -32.77,32.77 — end (669.23, 603)
-        p.addCurve(
-            to: CGPoint(x: 669.23, y: 603),
-            control1: CGPoint(x: 702, y: 588.33),
-            control2: CGPoint(x: 687.33, y: 603)
+        leftBracketPath.applying(
+            CGAffineTransform(translationX: 702, y: 0).scaledBy(x: -1, y: 1)
         )
-        // h-63 — to (606.23, 603)
-        p.addLine(to: CGPoint(x: 606.23, y: 603))
-        // c-1.78,0, -3.23,-1.45, -3.23,-3.23 — end (603, 599.77)
-        p.addCurve(
-            to: CGPoint(x: 603, y: 599.77),
-            control1: CGPoint(x: 604.45, y: 603),
-            control2: CGPoint(x: 603, y: 601.55)
-        )
-        // v-56.54 — to (603, 543.23)
-        p.addLine(to: CGPoint(x: 603, y: 543.23))
-        // c0,-1.78, 1.45,-3.23, 3.23,-3.23 — end (606.23, 540)
-        p.addCurve(
-            to: CGPoint(x: 606.23, y: 540),
-            control1: CGPoint(x: 603, y: 541.45),
-            control2: CGPoint(x: 604.45, y: 540)
-        )
-        // c18.1,0, 32.77,-14.67, 32.77,-32.77 — end (639, 507.23)
-        p.addCurve(
-            to: CGPoint(x: 639, y: 507.23),
-            control1: CGPoint(x: 624.33, y: 540),
-            control2: CGPoint(x: 639, y: 525.33)
-        )
-        // V104.77 — line to (639, 104.77)
-        p.addLine(to: CGPoint(x: 639, y: 104.77))
-        // c0,-18.1, -14.67,-32.77, -32.77,-32.77 — end (606.23, 72)
-        p.addCurve(
-            to: CGPoint(x: 606.23, y: 72),
-            control1: CGPoint(x: 639, y: 86.67),
-            control2: CGPoint(x: 624.33, y: 72)
-        )
-        // c-1.78,0, -3.23,-1.45, -3.23,-3.23 — end (603, 68.77)
-        p.addCurve(
-            to: CGPoint(x: 603, y: 68.77),
-            control1: CGPoint(x: 604.45, y: 72),
-            control2: CGPoint(x: 603, y: 70.55)
-        )
-        // V12.23 — line to (603, 12.23)
-        p.addLine(to: CGPoint(x: 603, y: 12.23))
-        // c0,-1.78, 1.45,-3.23, 3.23,-3.23 — end (606.23, 9)
-        p.addCurve(
-            to: CGPoint(x: 606.23, y: 9),
-            control1: CGPoint(x: 603, y: 10.45),
-            control2: CGPoint(x: 604.45, y: 9)
-        )
-        // h63 — to (669.23, 9)
-        p.addLine(to: CGPoint(x: 669.23, y: 9))
-        // c18.1,0, 32.77,14.67, 32.77,32.77 — end (702, 41.77)
-        p.addCurve(
-            to: CGPoint(x: 702, y: 41.77),
-            control1: CGPoint(x: 687.33, y: 9),
-            control2: CGPoint(x: 702, y: 23.67)
-        )
-        // v30.23 — line to (702, 72)
-        p.addLine(to: CGPoint(x: 702, y: 72))
-        p.closeSubpath()
-        return p
     }()
 }
 
