@@ -137,6 +137,8 @@ targets:
         # `Activity.request(...)` for the Dynamic Island indicator.
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
+        # Required by the Mac App Store; iOS ignores it.
+        LSApplicationCategoryType: public.app-category.video
         UIAppFonts:
           - AtkinsonHyperlegible-Regular.ttf
           - AtkinsonHyperlegible-Bold.ttf
