@@ -68,6 +68,7 @@ enum RecordingSessionError: LocalizedError, Equatable {
     case microphoneDenied
     case writerSetupFailed(String)
     case finalizeFailed(String)
+    case stoppedMidTake(String)
     case photosDenied
     case photosWriteFailed(String)
 
@@ -77,9 +78,22 @@ enum RecordingSessionError: LocalizedError, Equatable {
         case .microphoneDenied:          return "Microphone is off — open Settings to enable."
         case .writerSetupFailed(let m):  return "Couldn't start recording: \(m)"
         case .finalizeFailed(let m):     return "Couldn't finish recording: \(m)"
+        case .stoppedMidTake(let m):     return "Recording stopped: \(m)"
         case .photosDenied:              return "Photos access is off — open Settings to enable."
         case .photosWriteFailed(let m):  return "Couldn't save to Photos: \(m)"
         }
+    }
+
+    /// "The operation could not be completed (-11800 / -16364)". The bare
+    /// AVFoundation text names no cause; the codes make a user's screenshot
+    /// or bug report diagnosable.
+    static func describe(_ error: Error?) -> String {
+        guard let error = error as NSError? else { return "the video writer failed." }
+        var codes = ["\(error.code)"]
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            codes.append("\(underlying.code)")
+        }
+        return "\(error.localizedDescription) (\(codes.joined(separator: " / ")))"
     }
 }
 
@@ -226,6 +240,36 @@ final class RecordingSession {
         /// non-warmup buffer (frame N+1) instead of frame 1, so the file's
         /// timeline begins at the first frame the user actually sees.
         var videoFramesReceived: Int = 0
+        /// Health counters for the take in flight. Reset when the writer is
+        /// built. Read by the DEBUG soak test (`RecordingSoak`) and cheap
+        /// enough to keep in release: one increment per sample buffer.
+        var counters = RecordingHealthCounters()
+        /// Time of the last marker committed this take. Marker samples must
+        /// be strictly increasing — see `strictlyIncreasingMarkerTime`.
+        var lastMarkerTime: CMTime?
+    }
+
+    /// Per-take sample accounting. A frame the camera delivered but the
+    /// writer was not ready for is LOST — it never reaches the file.
+    struct RecordingHealthCounters: Sendable, Equatable {
+        var videoAppended = 0
+        var videoNotReady = 0
+        var audioAppended = 0
+        var audioNotReady = 0
+        var captureDropped = 0
+    }
+
+    /// Snapshot of the take's health, for diagnostics.
+    nonisolated func healthSnapshot() -> (counters: RecordingHealthCounters, writerStatus: Int, writerError: String?) {
+        writerStateLock.withLock { state in
+            (state.counters, state.writer?.status.rawValue ?? -1, state.writer?.error?.localizedDescription)
+        }
+    }
+
+    nonisolated fileprivate func noteCaptureDrop() {
+        writerStateLock.withLock { state in
+            if state.writer != nil { state.counters.captureDropped += 1 }
+        }
     }
 
     /// Lock guarding all writer-pipeline properties. Held briefly — copy
@@ -1314,6 +1358,8 @@ final class RecordingSession {
                 state.committedMarkers = []
                 state.pendingWriterURL = nil
                 state.videoFramesReceived = 1         // count this triggering frame
+                state.counters = RecordingHealthCounters()
+                state.lastMarkerTime = nil
             }
             // Drop this triggering buffer — it's the first warmup frame.
             return
@@ -1325,14 +1371,14 @@ final class RecordingSession {
         // Hard guard against a writer that has flipped into a non-writing
         // state — surface the error to the user and stop further appends.
         if writer.status == .failed {
-            let msg = writer.error?.localizedDescription ?? "Writer failed mid-recording."
+            let msg = RecordingSessionError.describe(writer.error)
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 // Only surface the error once — if the phase already moved
                 // off recording we don't want to clobber the user's flow.
                 if case .recording = self.state.phase {
                     self.state.surfaceError(
-                        RecordingSessionError.writerSetupFailed(msg).localizedDescription ?? ""
+                        RecordingSessionError.stoppedMidTake(msg).localizedDescription ?? ""
                     )
                 }
             }
@@ -1369,16 +1415,12 @@ final class RecordingSession {
                     $0.sessionStartTime = pts
                     $0.lastVideoPTS = pts
                 }
-                if let input = snapshot.videoInput, input.isReadyForMoreMediaData {
-                    input.append(sampleBuffer)
-                }
+                appendVideo(sampleBuffer, to: snapshot.videoInput)
                 drainPendingMarkers()
             case .append:
                 let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
                 writerStateLock.withLock { $0.lastVideoPTS = pts }
-                if let input = snapshot.videoInput, input.isReadyForMoreMediaData {
-                    input.append(sampleBuffer)
-                }
+                appendVideo(sampleBuffer, to: snapshot.videoInput)
                 drainPendingMarkers()
             }
         } else if output is AVCaptureAudioDataOutput {
@@ -1386,9 +1428,23 @@ final class RecordingSession {
             // then there's no `startSession(atSourceTime:)` anchor for the
             // writer to align audio buffers against.
             guard snapshot.hasStartedSession else { return }
-            if let input = snapshot.audioInput, input.isReadyForMoreMediaData {
-                input.append(sampleBuffer)
+            guard let input = snapshot.audioInput else { return }
+            if input.isReadyForMoreMediaData, input.append(sampleBuffer) {
+                writerStateLock.withLock { $0.counters.audioAppended += 1 }
+            } else {
+                writerStateLock.withLock { $0.counters.audioNotReady += 1 }
             }
+        }
+    }
+
+    /// Append one video frame and count the outcome. A frame refused because
+    /// the input is not ready is lost from the file, so it is counted.
+    nonisolated private func appendVideo(_ sampleBuffer: CMSampleBuffer, to input: AVAssetWriterInput?) {
+        guard let input else { return }
+        if input.isReadyForMoreMediaData, input.append(sampleBuffer) {
+            writerStateLock.withLock { $0.counters.videoAppended += 1 }
+        } else {
+            writerStateLock.withLock { $0.counters.videoNotReady += 1 }
         }
     }
 
@@ -1422,11 +1478,12 @@ final class RecordingSession {
             markers: [RecordingMarker],
             sessionStart: CMTime?,
             lastPTS: CMTime?,
-            writer: AVAssetWriter?
+            writer: AVAssetWriter?,
+            lastMarkerTime: CMTime?
         )
         let drained: DrainSnapshot = writerStateLock.withLock { state -> DrainSnapshot in
             guard !state.pendingMarkers.isEmpty else {
-                return (nil, nil, [], nil, nil, nil)
+                return (nil, nil, [], nil, nil, nil, nil)
             }
             let pending = state.pendingMarkers
             state.pendingMarkers.removeAll(keepingCapacity: true)
@@ -1436,7 +1493,8 @@ final class RecordingSession {
                 pending,
                 state.sessionStartTime,
                 state.lastVideoPTS,
-                state.writer
+                state.writer,
+                state.lastMarkerTime
             )
         }
 
@@ -1450,12 +1508,17 @@ final class RecordingSession {
         }
 
         var committedThisPass: [RecordingMarker] = []
+        var previousTime = drained.lastMarkerTime
         for marker in drained.markers {
             // A marker queued during warmup (before the first frame) carries
             // `CMTime.invalid`; anchor it to the session start now that we
             // have one. Everything else clamps into the valid window.
             let rawTime = marker.time.isValid ? marker.time : sessionStart
-            let clamped = clampMarkerTime(rawTime, lower: sessionStart, upper: lastPTS)
+            let clamped = strictlyIncreasingMarkerTime(
+                clampMarkerTime(rawTime, lower: sessionStart, upper: lastPTS),
+                after: previousTime
+            )
+            previousTime = clamped
             let committed = RecordingMarker(time: clamped, title: marker.title)
             committedThisPass.append(committed)
 
@@ -1487,6 +1550,7 @@ final class RecordingSession {
         // Accumulate for the finalize-time chapter track.
         writerStateLock.withLock { state in
             state.committedMarkers.append(contentsOf: committedThisPass)
+            state.lastMarkerTime = previousTime
         }
     }
 
@@ -1997,6 +2061,14 @@ fileprivate final class SampleBufferRouter:
         // The session's `appendSampleBuffer` is `nonisolated` — we can call
         // it directly from this background queue without hopping actors.
         session.appendSampleBuffer(sampleBuffer, from: output)
+    }
+
+    nonisolated func captureOutput(
+        _ output: AVCaptureOutput,
+        didDrop sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        session?.noteCaptureDrop()
     }
 }
 

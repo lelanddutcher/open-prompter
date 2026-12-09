@@ -72,6 +72,25 @@ func clampMarkerTime(_ t: CMTime, lower: CMTime, upper: CMTime) -> CMTime {
     return t
 }
 
+/// Time for the next LIVE timed-metadata marker sample, strictly after the
+/// previous one.
+///
+/// ROOT CAUSE of "recording stops with an error after a minute or two":
+/// markers are anchored to the last video frame's PTS, so two markers queued
+/// between the same pair of frames (a section jump or voice-tracking jump
+/// past two headings, a drag, a heading directly followed by a `[MARK]` cue,
+/// or several display ticks per video frame on a 120 Hz screen) clamp to the
+/// SAME time. `AVAssetWriter` requires increasing sample times per track; a
+/// duplicate flips the writer to `.failed` (AVFoundationErrorDomain -11800,
+/// underlying -16364) within a few frames and the whole take is lost.
+/// Reproduced headlessly 2026-12-09. A colliding marker is nudged one 1/600 s
+/// tick past the previous one, which is far below one frame.
+func strictlyIncreasingMarkerTime(_ t: CMTime, after previous: CMTime?) -> CMTime {
+    guard let previous, previous.isValid, t.isValid else { return t }
+    guard CMTimeCompare(t, previous) <= 0 else { return t }
+    return CMTimeAdd(previous, CMTime(value: 1, timescale: 600))
+}
+
 /// Non-empty value for a marker's LIVE timed-metadata sample.
 ///
 /// ROOT CAUSE of the manual-mark save-hang: `AVAssetWriter`'s boxed-UTF-8

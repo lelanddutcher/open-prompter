@@ -547,6 +547,9 @@ struct TeleprompterView: View {
             return src.handle(press)
         }
         .task { await vm.load() }
+        #if DEBUG
+        .task { await RecordingSoak.run(appState: appState, vm: vm) }
+        #endif
         // 2.0.6: bootstrap the camera session on prompter open so a
         // fresh launch with `cameraStyle = .pip` shows a live preview
         // immediately. The OpenPrompterApp-level bootstrap can race
@@ -1850,6 +1853,9 @@ struct TeleprompterView: View {
         // Script-marker crossings (H0b). Runs every tick while playing or
         // voice-tracking; the internal recording gate makes it inert otherwise.
         dispatchScriptMarkersIfRecording()
+        #if DEBUG
+        RecordingSoak.recordTick(offset: vm.scroller.offset)
+        #endif
         if appState.voiceTracker.isActive {
             // Keep the aligner's visible-range constraint in sync with
             // current scroll geometry so a generic word can't match an
