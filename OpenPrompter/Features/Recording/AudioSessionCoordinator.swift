@@ -25,11 +25,16 @@
 //  │ reset, the other cases that silently killed the volume observer.       │
 //  ╰────────────────────────────────────────────────────────────────────────╯
 //
-//  This does NOT change the audio the recorder captures — recording and
-//  voice still request the exact same `.playAndRecord` / `.videoRecording`
-//  configuration they always did. It only serializes the requests and adds
-//  a re-arm signal. Do NOT reach into `AVAudioSession.sharedInstance()`
-//  directly from a subsystem again; route through here.
+//  The coordinator also owns INPUT ROUTING (GitHub issue #12). The camera's
+//  `AVCaptureSession` used to configure the shared session itself
+//  (`automaticallyConfiguresApplicationAudioSession`, default true): it
+//  picked the built-in mic and dropped the Bluetooth options, so AirPods
+//  never appeared or recorded. `CameraStore` now turns that off and claims
+//  `.camera` here, and every capture apply also routes the input from the
+//  user's "preferred input" pin (`MicInputPlan`): `setPreferredInput`, the
+//  front built-in data source, and iOS 26 high-quality Bluetooth recording.
+//  Do NOT reach into `AVAudioSession.sharedInstance()` directly from a
+//  subsystem again; route through here.
 //
 
 import AVFoundation
@@ -42,10 +47,19 @@ enum AudioSessionRole: Int, CaseIterable, Sendable {
     /// Passive `outputVolume` KVO for the volume-button remote. Lowest
     /// priority — it yields the category to any active capture consumer.
     case volumeObservation = 0
+    /// The Settings "preferred input" picker. `availableInputs` only lists
+    /// ports for the CURRENT category, so the picker needs the capture
+    /// category (with Bluetooth allowed) to list AirPods. It does not
+    /// activate the session.
+    case inputDiscovery = 1
+    /// The camera's capture session is running with a mic input attached.
+    /// The capture session no longer configures the audio session itself
+    /// (see `CameraStore`), so it must be set up for input while it runs.
+    case camera = 2
     /// Voice-tracked auto-scroll owns the mic via AVAudioEngine.
-    case voiceTracking = 1
+    case voiceTracking = 3
     /// Active video recording owns the mic + speaker route.
-    case recording = 2
+    case recording = 4
 }
 
 /// The concrete category/mode/options a role needs when it wins. Kept as a
@@ -56,13 +70,28 @@ struct AudioSessionConfiguration: Equatable, Sendable {
     let category: AVAudioSession.Category
     let mode: AVAudioSession.Mode
     let options: AVAudioSession.CategoryOptions
+    /// False only for `inputDiscovery`: set the category so the input list
+    /// is complete, but do not activate (which would stop the user's music).
+    var activates: Bool = true
 
-    /// What recording + voice tracking both request: full-duplex capture in
-    /// the video-recording mode with the usual Bluetooth / speaker routing.
+    /// What recording, voice tracking and the running camera request:
+    /// full-duplex capture in the video-recording mode, with Bluetooth
+    /// headset mics (HFP) allowed as inputs. The coordinator may switch the
+    /// mode to `.default` and add iOS 26 high-quality Bluetooth recording
+    /// when the chosen mic supports it (see `applyCapture`).
     static let capture = AudioSessionConfiguration(
         category: .playAndRecord,
         mode: .videoRecording,
-        options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+        options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker]
+    )
+
+    /// The Settings picker's request: the capture category so
+    /// `availableInputs` lists Bluetooth mics, without activation.
+    static let inputDiscovery = AudioSessionConfiguration(
+        category: capture.category,
+        mode: capture.mode,
+        options: capture.options,
+        activates: false
     )
 
     /// What the volume observer requests: silent, non-interrupting so the
@@ -78,6 +107,7 @@ struct AudioSessionConfiguration: Equatable, Sendable {
     let name: String
 
     static let capture = AudioSessionConfiguration(name: "capture")
+    static let inputDiscovery = AudioSessionConfiguration(name: "inputDiscovery")
     static let ambientObservation = AudioSessionConfiguration(name: "ambientObservation")
     #endif
 }
@@ -221,8 +251,17 @@ final class AudioSessionCoordinator {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(config.category, mode: config.mode, options: config.options)
-            try session.setActive(true, options: [])
+            if config.category == .playAndRecord {
+                try applyCapture(config, to: session)
+            } else {
+                try session.setCategory(config.category, mode: config.mode, options: config.options)
+            }
+            if config.activates {
+                try session.setActive(true, options: [])
+            }
+            if config.category == .playAndRecord {
+                routeInput(on: session)
+            }
             return nil
         } catch {
             return error
@@ -231,6 +270,84 @@ final class AudioSessionCoordinator {
         return nil
         #endif
     }
+
+    /// Re-route the input after the user changes the "preferred input" pin.
+    /// No-op unless a capture configuration is applied (the pin is read again
+    /// on the next capture claim anyway).
+    func refreshInputRouting() {
+        guard !suppressSessionWork else { return }
+        #if os(iOS)
+        guard let role = effectiveRole, let config = claims[role],
+              config.category == .playAndRecord else { return }
+        _ = apply(config)
+        #endif
+    }
+
+    #if os(iOS)
+    /// Set the capture category. The mode and options depend on the mic the
+    /// user chose: Bluetooth high-quality recording (iOS 26+) is only valid
+    /// with the `.default` mode, so it is used only when the chosen mic
+    /// supports it. Every other mic keeps the `.videoRecording` mode.
+    private func applyCapture(_ config: AudioSessionConfiguration, to session: AVAudioSession) throws {
+        // `availableInputs` only lists ports for the current category. Set
+        // the base category first if the session is not in it yet, so the
+        // plan can see Bluetooth ports. When the session is already in
+        // `.playAndRecord`, do not reset the mode first: that would post a
+        // route change, which re-applies, which flips it back — a loop.
+        if session.category != config.category {
+            try session.setCategory(config.category, mode: config.mode, options: config.options)
+        }
+        let plan = currentInputPlan(session)
+        var mode = config.mode
+        var options = config.options
+        if #available(iOS 26.0, *), plan.usesHighQualityBluetooth {
+            mode = .default
+            options.insert(.bluetoothHighQualityRecording)
+        }
+        // Identical values do not post a route change, so re-applying on
+        // every route change converges.
+        if session.mode != mode || session.categoryOptions != options || session.category != config.category {
+            try session.setCategory(config.category, mode: mode, options: options)
+        }
+    }
+
+    /// Point the session at the user's chosen mic. Best-effort: a failure
+    /// leaves iOS on its own route choice, which still records.
+    private func routeInput(on session: AVAudioSession) {
+        let plan = currentInputPlan(session)
+        let ports = session.availableInputs ?? []
+        let preferred = plan.preferredPortUID.flatMap { uid in ports.first { $0.uid == uid } }
+        if session.preferredInput?.uid != preferred?.uid {
+            try? session.setPreferredInput(preferred)
+        }
+        // The camera is always the front camera. With automatic audio
+        // configuration off, the capture session no longer selects the
+        // matching mic, so select the front data source of the built-in mic
+        // ourselves. It only takes effect while the built-in mic is in use.
+        if let builtIn = ports.first(where: { $0.portType == .builtInMic }),
+           let front = builtIn.dataSources?.first(where: { $0.orientation == .front }) {
+            if let patterns = front.supportedPolarPatterns,
+               patterns.contains(.cardioid),
+               front.preferredPolarPattern != .cardioid {
+                try? front.setPreferredPolarPattern(.cardioid)
+            }
+            if builtIn.preferredDataSource?.dataSourceID != front.dataSourceID {
+                try? builtIn.setPreferredDataSource(front)
+            }
+        }
+    }
+
+    private func currentInputPlan(_ session: AVAudioSession) -> MicInputPlan {
+        let ports = (session.availableInputs ?? []).map { port -> MicPort in
+            var hq = false
+            if #available(iOS 26.0, *) {
+                hq = port.bluetoothMicrophoneExtension?.highQualityRecording.isSupported ?? false
+            }
+            return MicPort(uid: port.uid, portType: port.portType.rawValue, supportsHighQualityRecording: hq)
+        }
+        return MicInputPlan.resolve(pin: Prefs.recordingMicSource, ports: ports)
+    }
+    #endif
 
     /// Invoke every registered re-arm handler on the main actor.
     private func fireReArm() {

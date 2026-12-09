@@ -69,6 +69,17 @@ final class AudioRouteMonitor {
         Prefs.recordingMicSource
     }
 
+    /// The inputs the picker lists below its fixed "auto" and "built-in"
+    /// rows. The built-in mic is dropped because the fixed "built-in" row
+    /// already selects it; listing it twice read as two different mics.
+    var selectableInputs: [AudioInputDescriptor] {
+        Self.selectableInputs(from: availableInputs)
+    }
+
+    nonisolated static func selectableInputs(from inputs: [AudioInputDescriptor]) -> [AudioInputDescriptor] {
+        inputs.filter { $0.portType != AudioPortType.builtInMic }
+    }
+
     /// Lightweight wrapper around an `AVAudioSessionPortDescription` — the
     /// SDK type isn't `Sendable` and trying to publish it through the
     /// observable model triggers strict-concurrency warnings. We snapshot
@@ -103,6 +114,11 @@ final class AudioRouteMonitor {
     @ObservationIgnored
     private nonisolated(unsafe) var observerToken: NSObjectProtocol?
 
+    /// iOS 26+ `availableInputsChangeNotification` observer. Same lifetime
+    /// rules as `observerToken`.
+    @ObservationIgnored
+    private nonisolated(unsafe) var inputsObserverToken: NSObjectProtocol?
+
     init() {}
 
     /// Start observing route changes. Idempotent — calling twice is a no-op.
@@ -129,6 +145,21 @@ final class AudioRouteMonitor {
                 self?.refresh()
             }
         }
+        #if os(iOS)
+        // A headset can become available without changing the current route
+        // (for example AirPods connect while the built-in mic is pinned).
+        if #available(iOS 26.0, *) {
+            inputsObserverToken = center.addObserver(
+                forName: AVAudioSession.availableInputsChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refresh()
+                }
+            }
+        }
+        #endif
         // Seed the current state immediately so SwiftUI doesn't show a
         // stale "Built-in microphone" until the first route change.
         refresh()
@@ -139,6 +170,10 @@ final class AudioRouteMonitor {
         if let token = observerToken {
             NotificationCenter.default.removeObserver(token)
             observerToken = nil
+        }
+        if let token = inputsObserverToken {
+            NotificationCenter.default.removeObserver(token)
+            inputsObserverToken = nil
         }
     }
 
@@ -188,9 +223,9 @@ final class AudioRouteMonitor {
     // safe here — the closure already weakens self, so any leftover
     // notification just no-ops.
     deinit {
-        let token = observerToken
+        let tokens = [observerToken, inputsObserverToken].compactMap { $0 }
         Task { @MainActor in
-            if let token { NotificationCenter.default.removeObserver(token) }
+            for token in tokens { NotificationCenter.default.removeObserver(token) }
         }
     }
 }
