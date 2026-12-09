@@ -110,7 +110,7 @@ struct RecordingSettingsView: View {
                 Picker("preferred input", selection: $pinnedMic) {
                     Text("auto").tag("auto")
                     Text("built-in").tag("builtin")
-                    ForEach(routeMonitor.availableInputs) { input in
+                    ForEach(routeMonitor.selectableInputs) { input in
                         Text(input.displayName).tag(input.id)
                     }
                     // If the user pinned an accessory that isn't currently
@@ -125,6 +125,20 @@ struct RecordingSettingsView: View {
                 .pickerStyle(.menu)
                 .onChange(of: pinnedMic) { _, new in
                     Prefs.recordingMicSource = new
+                    // Re-route a live capture session to the new pick now,
+                    // not at the next take.
+                    AudioSessionCoordinator.shared.refreshInputRouting()
+                }
+                // `availableInputs` only lists ports for the session's
+                // current category. Put the session in the capture category
+                // (Bluetooth allowed, not activated) while the picker is on
+                // screen so AirPods and other headsets are listed.
+                .onAppear {
+                    AudioSessionCoordinator.shared.claim(.inputDiscovery, configuration: .inputDiscovery)
+                    routeMonitor.refresh()
+                }
+                .onDisappear {
+                    AudioSessionCoordinator.shared.release(.inputDiscovery)
                 }
                 Text("auto lets ios pick — it can grab whatever bluetooth headset you have nearby. built-in is safer if you keep airpods on your desk.")
                     .font(.system(size: 12))

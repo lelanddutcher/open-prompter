@@ -43,6 +43,33 @@ final class AudioSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(coord.effectiveRole, .recording)
     }
 
+    /// Issue #12: the running camera and the Settings input picker now claim
+    /// the session too. Both outrank the volume observer; both yield to voice
+    /// tracking and recording.
+    func testCameraAndInputDiscoveryPriority() {
+        let coord = makeCoordinator()
+        coord.claim(.volumeObservation, configuration: .ambientObservation)
+        coord.claim(.inputDiscovery, configuration: .inputDiscovery)
+        XCTAssertEqual(coord.effectiveRole, .inputDiscovery)
+
+        coord.claim(.camera, configuration: .capture)
+        XCTAssertEqual(coord.effectiveRole, .camera)
+
+        coord.claim(.voiceTracking, configuration: .capture)
+        XCTAssertEqual(coord.effectiveRole, .voiceTracking)
+
+        coord.claim(.recording, configuration: .capture)
+        XCTAssertEqual(coord.effectiveRole, .recording)
+
+        coord.release(.recording)
+        coord.release(.voiceTracking)
+        coord.release(.camera)
+        XCTAssertEqual(coord.effectiveRole, .inputDiscovery)
+
+        coord.release(.inputDiscovery)
+        XCTAssertEqual(coord.effectiveRole, .volumeObservation)
+    }
+
     func testReleasingRecordingFallsBackToVolume() {
         let coord = makeCoordinator()
         coord.claim(.volumeObservation, configuration: .ambientObservation)

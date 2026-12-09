@@ -249,6 +249,14 @@ final class CameraStore {
         // holds it weakly, so the store stays the owner and a torn-down store
         // silently drops the app back to zero-delta (portrait) behaviour.
         OrientationPolicy.rotationSource = self.rotationBox
+        #if os(iOS)
+        // The capture session must NOT configure the shared audio session.
+        // Left on (the default), it forces the built-in mic and drops the
+        // Bluetooth options, so AirPods were never listed or recorded
+        // (GitHub issue #12). `AudioSessionCoordinator` owns the session; we
+        // claim `.camera` there for as long as the session runs.
+        session.automaticallyConfiguresApplicationAudioSession = false
+        #endif
     }
 
     /// The video device currently attached to the session, if any. Read by
@@ -535,6 +543,10 @@ final class CameraStore {
             isSessionRunning = true
             return
         }
+        // The session carries a mic input, so the shared audio session must
+        // be set up for input BEFORE it starts running (the capture session
+        // no longer does this itself — see `init`). Idempotent.
+        AudioSessionCoordinator.shared.claim(.camera, configuration: .capture)
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             sessionQueue.async {
                 // Only wrap a begin/commit when we actually need to attach
@@ -608,6 +620,8 @@ final class CameraStore {
                 }
             }
         }
+        // The mic input is detached; recording / voice keep their own claims.
+        AudioSessionCoordinator.shared.release(.camera)
     }
 
     /// Build and attach the front-camera input. Must be called inside a
@@ -813,12 +827,23 @@ final class CameraStore {
         }
     }
 
-    /// Resolve the user's pinned mic source, if currently connected.
-    /// Mirrors the helper RecordingSession used to own; we hoist it here
-    /// because audio attachment now lives at session-config time.
+    /// Resolve the capture device for the user's pinned mic source.
+    ///
+    /// iOS: there is exactly one audio capture device, and it records
+    /// whatever input the shared `AVAudioSession` is routed to. The pin is a
+    /// session PORT UID, which never matches a capture device's `uniqueID`,
+    /// so the pin is applied on the audio session instead
+    /// (`AudioSessionCoordinator` → `setPreferredInput`). Here we just take
+    /// the one device.
+    ///
+    /// macOS: each mic is its own capture device and the pin holds its
+    /// `uniqueID`.
     nonisolated private static func preferredAudioDevice() -> AVCaptureDevice? {
-        let pin = Prefs.recordingMicSource ?? "builtin"
-        if pin == "auto" || pin == "builtin" {
+        #if os(iOS)
+        return AVCaptureDevice.default(for: .audio)
+        #else
+        let pin = Prefs.recordingMicSource ?? MicInputPlan.builtInPin
+        if pin == MicInputPlan.autoPin || pin == MicInputPlan.builtInPin {
             return AVCaptureDevice.default(for: .audio)
         }
         // The pin holds a port UID. Find a matching capture device by
@@ -829,6 +854,7 @@ final class CameraStore {
             position: .unspecified
         )
         return session.devices.first { $0.uniqueID == pin } ?? AVCaptureDevice.default(for: .audio)
+        #endif
     }
 
     /// Probe both `.builtInWideAngleCamera` and `.builtInUltraWideCamera`
