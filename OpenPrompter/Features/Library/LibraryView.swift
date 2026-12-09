@@ -19,6 +19,7 @@ struct LibraryView: View {
     @State private var createError: String?
     @State private var showSettings: Bool = false
     @State private var showFolderPicker: Bool = false
+    @State private var startTyping: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -56,13 +57,25 @@ struct LibraryView: View {
                 }
                 ToolbarItem(placement: .trailingBar) {
                     HStack(spacing: 10) {
-                        Button {
-                            startNewScript()
+                        Menu {
+                            Button("New Script…", systemImage: "doc.badge.plus") {
+                                startNewScript()
+                            }
+                            Button("Start Typing", systemImage: "square.and.pencil") {
+                                startTyping = true
+                            }
+                            // A menu item cannot host the system PasteButton,
+                            // so this reads the clipboard directly; iOS may
+                            // ask "Allow Paste" the first time.
+                            Button("Paste a Script", systemImage: "doc.on.clipboard") {
+                                pasteFromClipboard()
+                            }
                         } label: {
                             Image(systemName: "square.and.pencil")
                                 .foregroundStyle(Theme.green)
                         }
                         .accessibilityLabel("New script")
+                        .accessibilityIdentifier("library.new")
 
                         Menu {
                             Button("Settings", systemImage: "gearshape") {
@@ -106,6 +119,7 @@ struct LibraryView: View {
                 SettingsView()
             }
             .scriptFolderPicker(isPresented: $showFolderPicker)
+            .blankScriptEditor(isPresented: $startTyping)
         }
     }
 
@@ -148,7 +162,9 @@ struct LibraryView: View {
                 .buttonStyle(.borderless)
                 .padding(.top, 8)
 
-                Text("Any folder of .md files works: iCloud Drive, an Obsidian vault, Files on this device.")
+                pasteButton
+
+                Text("Any folder of .md files works: iCloud Drive, an Obsidian vault, Files on this device. Pasted scripts are saved on this device.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.ghost)
                     .multilineTextAlignment(.center)
@@ -174,10 +190,26 @@ struct LibraryView: View {
                     .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.05))
                     .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd))
                 }
+                .buttonStyle(.borderless)
                 .padding(.top, 8)
+
+                pasteButton
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// System paste control: reads the clipboard without the iOS
+    /// "Allow Paste" prompt.
+    private var pasteButton: some View {
+        PasteButton(payloadType: String.self) { strings in
+            let text = strings.joined(separator: "\n\n")
+            Task { @MainActor in paste(text) }
+        }
+        .tint(Theme.green)
+        .labelStyle(.titleAndIcon)
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("library.paste")
     }
 
     private var loadingText: String {
@@ -202,6 +234,21 @@ struct LibraryView: View {
         newScriptName = ""
         createError = nil
         isCreating = true
+    }
+
+    private func pasteFromClipboard() {
+        paste(Clipboard.text() ?? "")
+    }
+
+    /// Save clipboard text as a new script and open it in the prompter.
+    /// With no folder connected, the app's own Scripts folder is adopted.
+    private func paste(_ text: String) {
+        do {
+            try state.createScript(fromPasted: text)
+            Haptics.tap()
+        } catch {
+            createError = error.localizedDescription
+        }
     }
 
     private func chooseTemplate() {
@@ -233,15 +280,7 @@ struct LibraryView: View {
             state.watcher.refresh()
             // Open the newly-created file directly in the prompter, which
             // already has a pencil edit button next to the reload chip.
-            let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey])
-                .contentModificationDate) ?? .now
-            let file = ScriptFile(
-                id: url,
-                name: filename,
-                mtime: mtime,
-                downloadState: .current
-            )
-            state.open(file)
+            state.open(ScriptFile.newlyCreated(at: url))
         } catch {
             createError = error.localizedDescription
         }
