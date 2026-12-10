@@ -20,6 +20,7 @@ struct LibraryView: View {
     @State private var showSettings: Bool = false
     @State private var showFolderPicker: Bool = false
     @State private var startTyping: Bool = false
+    @State private var showPasteSheet: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -65,10 +66,14 @@ struct LibraryView: View {
                                 startTyping = true
                             }
                             // A menu item cannot host the system PasteButton,
-                            // so this reads the clipboard directly; iOS may
-                            // ask "Allow Paste" the first time.
+                            // and a programmatic clipboard read from a menu
+                            // action runs while the menu is dismissing: iOS
+                            // can refuse it or never show "Allow Paste", and
+                            // the read returns nil ("The clipboard has no
+                            // text" with text on the clipboard). Open a small
+                            // sheet that holds the real PasteButton instead.
                             Button("Paste a Script", systemImage: "doc.on.clipboard") {
-                                pasteFromClipboard()
+                                showPasteSheet = true
                             }
                         } label: {
                             Image(systemName: "square.and.pencil")
@@ -114,6 +119,32 @@ struct LibraryView: View {
                 Button("OK") { createError = nil }
             } message: { err in
                 Text(err)
+            }
+            .sheet(isPresented: $showPasteSheet) {
+                VStack(spacing: 18) {
+                    Text("Paste a script")
+                        .font(.system(size: 17, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Theme.fg)
+                    Text("Copy your script in any app, then tap Paste. It opens in the prompter.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.dim)
+                        .multilineTextAlignment(.center)
+                    PasteButton(payloadType: String.self) { strings in
+                        let text = strings.joined(separator: "\n\n")
+                        Task { @MainActor in
+                            showPasteSheet = false
+                            paste(text)
+                        }
+                    }
+                    .tint(Theme.green)
+                    .labelStyle(.titleAndIcon)
+                    .accessibilityIdentifier("library.pasteSheet.paste")
+                    Button("Cancel") { showPasteSheet = false }
+                        .foregroundStyle(Theme.dim)
+                }
+                .padding(24)
+                .frame(maxWidth: 420)
+                .presentationDetents([.height(260)])
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
@@ -234,10 +265,6 @@ struct LibraryView: View {
         newScriptName = ""
         createError = nil
         isCreating = true
-    }
-
-    private func pasteFromClipboard() {
-        paste(Clipboard.text() ?? "")
     }
 
     /// Save clipboard text as a new script and open it in the prompter.

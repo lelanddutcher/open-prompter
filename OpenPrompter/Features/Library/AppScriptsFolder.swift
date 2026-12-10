@@ -9,16 +9,8 @@
 //  LSSupportsOpeningDocumentsInPlace in Info.plist). It needs no security
 //  scope, so AppState adopts it without a bookmark round-trip.
 //
-//  Also holds the one clipboard read the app does, behind the platform
-//  split, for menus where SwiftUI's PasteButton cannot go.
-//
 
 import Foundation
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
 
 enum AppScriptsFolder {
     /// Documents/Scripts in the app container. The container path can
@@ -40,22 +32,6 @@ enum AppScriptsFolder {
     static func contains(_ candidate: URL) -> Bool {
         candidate.standardizedFileURL.resolvingSymlinksInPath().path
             == url.standardizedFileURL.resolvingSymlinksInPath().path
-    }
-}
-
-enum Clipboard {
-    /// Plain text on the system clipboard, or nil. On iOS a programmatic
-    /// read shows the system "Allow Paste" prompt; prefer `PasteButton`
-    /// where the layout allows it.
-    @MainActor
-    static func text() -> String? {
-        #if os(iOS)
-        return UIPasteboard.general.string
-        #elseif os(macOS)
-        return NSPasteboard.general.string(forType: .string)
-        #else
-        return nil
-        #endif
     }
 }
 
