@@ -90,7 +90,10 @@ struct AudioSessionConfiguration: Equatable, Sendable {
     static let inputDiscovery = AudioSessionConfiguration(
         category: capture.category,
         mode: capture.mode,
-        options: capture.options,
+        // `.mixWithOthers`: if the session is already active (the volume
+        // remote's ambient observer), changing the category must not
+        // interrupt the user's music while Settings is open.
+        options: capture.options.union(.mixWithOthers),
         activates: false
     )
 
@@ -143,6 +146,9 @@ final class AudioSessionCoordinator {
     /// The configuration currently applied to the shared session, or nil if
     /// we've never applied one (nothing has claimed yet).
     private var appliedConfiguration: AudioSessionConfiguration?
+    /// When `apply` last touched the session. Route changes it causes itself
+    /// arrive just after; see the route-change observer.
+    private var lastApplyAt: Date?
 
     /// Guards `configureNotificationsIfNeeded` so we register the
     /// interruption / route-change observers exactly once.
@@ -249,6 +255,7 @@ final class AudioSessionCoordinator {
     private func apply(_ config: AudioSessionConfiguration) -> Error? {
         guard !suppressSessionWork else { return nil }
         #if os(iOS)
+        lastApplyAt = Date()
         let session = AVAudioSession.sharedInstance()
         do {
             if config.category == .playAndRecord {
@@ -384,9 +391,23 @@ final class AudioSessionCoordinator {
             forName: AVAudioSession.routeChangeNotification,
             object: session,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] note in
+            let rawReason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             MainActor.assumeIsolated {
-                self?.handleSessionDisruption()
+                guard let self else { return }
+                // Our own setCategory / setPreferredInput / data-source calls
+                // post `.categoryChange` / `.routeConfigurationChange` route
+                // changes. Re-applying on those could feed itself if a read-back
+                // ever differs from what was set. Device changes (AirPods in or
+                // out: `.newDeviceAvailable`, `.oldDeviceUnavailable`) and
+                // changes long after our last apply still re-apply.
+                if let rawReason,
+                   let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
+                   reason == .categoryChange || reason == .routeConfigurationChange,
+                   let last = self.lastApplyAt, Date().timeIntervalSince(last) < 1.0 {
+                    return
+                }
+                self.handleSessionDisruption()
             }
         }
 

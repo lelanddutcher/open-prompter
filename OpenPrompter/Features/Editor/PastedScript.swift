@@ -94,13 +94,29 @@ enum PastedScript {
 
     /// Insert a blank line between lines, except between lines that belong
     /// together in Markdown: list items, table rows, and code fences.
+    /// `Title` + `===` / `---` underline: the underline must stay attached.
+    private static func isSetextUnderline(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 2 else { return false }
+        return t.allSatisfy { $0 == "=" } || t.allSatisfy { $0 == "-" }
+    }
+
     private static func separateParagraphs(_ lines: [String]) -> [String] {
         var out: [String] = []
         var inFence = false
+        // YAML front matter (`---` on the first line … closing `---`) stays
+        // one block, or its fences would become two thematic breaks.
+        var frontMatterEnd = -1
+        if lines.first?.trimmingCharacters(in: .whitespaces) == "---",
+           let close = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
+            frontMatterEnd = close
+        }
         for (index, line) in lines.enumerated() {
             if index > 0 {
                 let previous = lines[index - 1]
                 let keepTogether = inFence
+                    || index <= frontMatterEnd
+                    || isSetextUnderline(line)
                     || (isListItem(previous) && isListItem(line))
                     || (isTableRow(previous) && isTableRow(line))
                 if !keepTogether { out.append("") }

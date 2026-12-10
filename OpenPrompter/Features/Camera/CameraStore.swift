@@ -543,10 +543,17 @@ final class CameraStore {
             isSessionRunning = true
             return
         }
-        // The session carries a mic input, so the shared audio session must
+        // When the session carries a mic input, the shared audio session must
         // be set up for input BEFORE it starts running (the capture session
-        // no longer does this itself — see `init`). Idempotent.
-        AudioSessionCoordinator.shared.claim(.camera, configuration: .capture)
+        // no longer does this itself — see `init`). Idempotent. Without mic
+        // permission no audio input is attached, and claiming would switch
+        // the app to a non-mixable `.playAndRecord` session that stops the
+        // user's music for nothing — so only claim when the mic can attach,
+        // and drop the claim below if attaching failed anyway.
+        let micMayAttach = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if micMayAttach {
+            AudioSessionCoordinator.shared.claim(.camera, configuration: .capture)
+        }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             sessionQueue.async {
                 // Only wrap a begin/commit when we actually need to attach
@@ -563,6 +570,7 @@ final class CameraStore {
                     self.session.startRunning()
                 }
                 let running = self.session.isRunning
+                let hasMic = self.currentAudioInput != nil
                 #if DEBUG
                 behindLog.info(
                     "performStart complete running=\(running, privacy: .public) hasInput=\(self.currentInput != nil, privacy: .public)"
@@ -570,6 +578,9 @@ final class CameraStore {
                 #endif
                 Task { @MainActor in
                     self.isSessionRunning = running
+                    if micMayAttach && !hasMic {
+                        AudioSessionCoordinator.shared.release(.camera)
+                    }
                     if didReconfigure {
                         // Bump the version so SwiftUI views that read it
                         // re-evaluate, giving CameraPreview a chance to

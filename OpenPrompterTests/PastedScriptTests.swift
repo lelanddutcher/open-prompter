@@ -114,6 +114,17 @@ final class PastedScriptTests: XCTestCase {
 
     // MARK: - File name
 
+    func testFrontMatterStaysOneBlock() {
+        let out = PastedScript.normalize("---\ntitle: Launch\n---\n# Intro\nHello")
+        XCTAssertTrue(out.hasPrefix("---\ntitle: Launch\n---\n"), out)
+        XCTAssertTrue(out.contains("# Intro\n\nHello"), out)
+    }
+
+    func testSetextUnderlineStaysAttached() {
+        let out = PastedScript.normalize("Title\n=====\nBody line")
+        XCTAssertTrue(out.hasPrefix("Title\n=====\n\nBody line"), out)
+    }
+
     func testSlug() {
         XCTAssertEqual(PastedScript.slug(for: "My Launch: Take 2!"), "my-launch-take-2")
         XCTAssertEqual(PastedScript.slug(for: "Café crème"), "cafe-creme")

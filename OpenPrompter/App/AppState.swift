@@ -221,11 +221,17 @@ final class AppState {
     func adoptAppScriptsFolder() throws {
         let url = try AppScriptsFolder.ensure()
         stopWatcher()
-        // A bookmark from an earlier picked folder would otherwise win at
-        // the next launch only if the flag were cleared; drop it so the
-        // two stores never disagree.
-        BookmarkStore.clear()
-        usesAppScriptsFolder = true
+        // Keep a saved folder's bookmark. The paste / start-typing buttons
+        // also show on the picker when the saved folder is only TEMPORARILY
+        // unreachable (iCloud not ready at launch); making the app folder
+        // permanent there would silently drop the user's real library. So
+        // the app folder becomes the remembered library only when no folder
+        // was ever saved; otherwise it is used for this session and the
+        // saved folder is retried at the next launch. Picking a folder later
+        // replaces both.
+        if !BookmarkStore.hasBookmark {
+            usesAppScriptsFolder = true
+        }
         folderURL = url
         folderIsAccessible = true
         watcher.start(scope: url)

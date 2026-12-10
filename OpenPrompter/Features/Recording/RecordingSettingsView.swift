@@ -136,6 +136,14 @@ struct RecordingSettingsView: View {
                 .onAppear {
                     AudioSessionCoordinator.shared.claim(.inputDiscovery, configuration: .inputDiscovery)
                     routeMonitor.refresh()
+                    // 3.1 listed the built-in mic as its own row, so a user may
+                    // have pinned its port UID. 3.2 lists it once, as
+                    // "built-in"; map the old pin so the picker shows it.
+                    if routeMonitor.availableInputs.contains(where: {
+                        $0.id == pinnedMic && $0.portType == AudioPortType.builtInMic
+                    }) {
+                        pinnedMic = MicInputPlan.builtInPin
+                    }
                 }
                 .onDisappear {
                     AudioSessionCoordinator.shared.release(.inputDiscovery)
@@ -226,7 +234,7 @@ struct RecordingSettingsView: View {
 
     private func pinIfNotConnected() -> String? {
         guard pinnedMic != "auto", pinnedMic != "builtin" else { return nil }
-        let connected = Set(routeMonitor.availableInputs.map { $0.id })
+        let connected = Set(routeMonitor.selectableInputs.map { $0.id })
         if connected.contains(pinnedMic) { return nil }
         return pinnedMic
     }
