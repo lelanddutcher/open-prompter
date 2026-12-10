@@ -39,6 +39,38 @@ final class MarkerTimingTests: XCTestCase {
         XCTAssertEqual(CMTimeCompare(next, t(5)), 1)
     }
 
+    // MARK: Finalize-time metadata ranges
+
+    func testMetadataRangesAreShortPointsThatNeverOverlap() {
+        let markers = [
+            RecordingMarker(time: t(1), title: "Intro"),
+            RecordingMarker(time: CMTimeAdd(t(1), CMTime(value: 1, timescale: 600)), title: "Part one"),
+            RecordingMarker(time: t(9), title: nil)
+        ]
+        let ranges = metadataMarkerRanges(markers)
+        XCTAssertEqual(ranges.count, 3)
+        for (a, b) in zip(ranges, ranges.dropFirst()) {
+            XCTAssertLessThanOrEqual(CMTimeCompare(a.range.end, b.range.start), 0, "samples must not overlap")
+        }
+        XCTAssertEqual(ranges[2].range.duration, CMTime(value: 1, timescale: 30))
+    }
+
+    func testMetadataRangesSkipOutOfOrderAndInvalid() {
+        let markers = [
+            RecordingMarker(time: t(5), title: "A"),
+            RecordingMarker(time: t(5), title: "dup"),
+            RecordingMarker(time: .invalid, title: "bad"),
+            RecordingMarker(time: t(4), title: "back")
+        ]
+        XCTAssertEqual(metadataMarkerRanges(markers).map(\.title), ["A"])
+    }
+
+    /// The shipping flow since 2026-12-09: no live marker appends; every
+    /// marker is written to a NON-real-time metadata input at finalize.
+    func testWriterFinishesWithMarkersWrittenAtFinalize() throws {
+        XCTAssertEqual(try writeTake(nudge: true, markersAtFinalize: true), .completed)
+    }
+
     // MARK: Session drain
 
     func testTwoMarkersOnOneFrameCommitStrictlyIncreasingTimes() async {
@@ -77,7 +109,7 @@ final class MarkerTimingTests: XCTestCase {
         XCTAssertEqual(try writeTake(nudge: false), .failed)
     }
 
-    private func writeTake(nudge: Bool) throws -> AVAssetWriter.Status {
+    private func writeTake(nudge: Bool, markersAtFinalize: Bool = false) throws -> AVAssetWriter.Status {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("marker-timing-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -103,7 +135,7 @@ final class MarkerTimingTests: XCTestCase {
             allocator: nil, metadataType: kCMMetadataFormatType_Boxed,
             metadataSpecifications: [spec] as CFArray, formatDescriptionOut: &format)
         let meta = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: format)
-        meta.expectsMediaDataInRealTime = true
+        meta.expectsMediaDataInRealTime = !markersAtFinalize
         writer.add(meta)
         let metaAdaptor = AVAssetWriterInputMetadataAdaptor(assetWriterInput: meta)
 
@@ -117,7 +149,7 @@ final class MarkerTimingTests: XCTestCase {
             let pts = CMTime(value: CMTimeValue(i), timescale: 30)
             while !video.isReadyForMoreMediaData && writer.status == .writing { usleep(1000) }
             if let buffer { pixels.append(buffer, withPresentationTime: pts) }
-            if i == 20 {
+            if i == 20 && !markersAtFinalize {
                 for title in ["Intro", "Part one"] {
                     let time = nudge ? strictlyIncreasingMarkerTime(pts, after: lastMarker) : pts
                     lastMarker = time
@@ -131,6 +163,22 @@ final class MarkerTimingTests: XCTestCase {
             usleep(5000)
         }
         guard writer.status == .writing else { return writer.status }
+        if markersAtFinalize {
+            let markers = [
+                RecordingMarker(time: CMTime(value: 20, timescale: 30), title: "Intro"),
+                RecordingMarker(time: strictlyIncreasingMarkerTime(CMTime(value: 20, timescale: 30),
+                                                                   after: CMTime(value: 20, timescale: 30)), title: "Part one"),
+                RecordingMarker(time: CMTime(value: 50, timescale: 30), title: nil)
+            ]
+            for entry in metadataMarkerRanges(markers) {
+                while !meta.isReadyForMoreMediaData && writer.status == .writing { usleep(1000) }
+                let item = AVMutableMetadataItem()
+                item.identifier = .quickTimeUserDataFullName
+                item.dataType = kCMMetadataBaseDataType_UTF8 as String
+                item.value = markerMetadataLabel(title: entry.title) as NSString
+                XCTAssertTrue(metaAdaptor.append(AVTimedMetadataGroup(items: [item], timeRange: entry.range)))
+            }
+        }
         video.markAsFinished()
         meta.markAsFinished()
         let done = expectation(description: "finish")

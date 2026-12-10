@@ -19,6 +19,7 @@
 
 #if DEBUG
 import Foundation
+import AVFoundation
 import Darwin
 import QuartzCore
 import os
@@ -27,6 +28,20 @@ import os
 enum RecordingSoak {
     private static let log = Logger(subsystem: "app.openprompter", category: "soak")
     /// Seconds requested by `-soakRecordSeconds N`, or nil when not soaking.
+    /// `-soakDoubleJumpEvery N`: every N seconds jump two sections in one
+    /// tick, so two headings cross the reading line on the same video frame
+    /// (the trigger for the mid-take writer failure, #17).
+    static var doubleJumpEvery: Int? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-soakDoubleJumpEvery"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
+    /// `-soakDisableMarkerNudge`: reproduce the pre-fix behaviour on device.
+    nonisolated static var markerNudgeDisabled: Bool {
+        ProcessInfo.processInfo.arguments.contains("-soakDisableMarkerNudge")
+    }
+
     static var requestedSeconds: Int? {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-soakRecordSeconds"), i + 1 < args.count,
@@ -72,15 +87,25 @@ enum RecordingSoak {
                 "audioAppended": health.counters.audioAppended,
                 "audioNotReady": health.counters.audioNotReady,
                 "captureDropped": health.counters.captureDropped,
+                "markersWritten": health.counters.markersWritten,
+                "markersCommitted": health.counters.markersCommitted,
+                "finalizeStatus": health.counters.finalizeStatus,
+                "finalizeError": health.counters.finalizeError ?? NSNull(),
+                "cameraStyle": "\(appState.cameraStore.style)",
+                "storeRunning": appState.cameraStore.isSessionRunning,
+                "avRunning": appState.cameraStore.session.isRunning,
+                "avInterrupted": Self.sessionInterrupted(appState.cameraStore.session),
                 "footprintMB": Self.footprintMB(),
                 "thermal": ProcessInfo.processInfo.thermalState.rawValue,
                 "ticksLastSecond": recent.count,
                 "maxTickGapMs": Int(maxGap * 1000),
                 "scrollOffset": Double(lastOffset).rounded(toPlaces: 1),
+                "lastError": appState.recordingState.lastError ?? NSNull(),
                 "isPlaying": vm.isPlaying,
                 "speed": vm.speed
             ])
             tickTimes.removeAll { now - $0 > 2.0 }
+            writeReport(samples: samples, seconds: seconds, finalPhase: "running")
             if let last = samples.last,
                let d = try? JSONSerialization.data(withJSONObject: last, options: [.sortedKeys]) {
                 log.notice("SOAK \(String(decoding: d, as: UTF8.self), privacy: .public)")
@@ -90,10 +115,20 @@ enum RecordingSoak {
         sample("before-rec")
         await appState.recordingSession.tapREC()
         if !vm.isPlaying { vm.togglePlay() }
-        for _ in 0..<seconds {
+        for second in 0..<seconds {
             try? await Task.sleep(for: .seconds(1))
+            if let every = doubleJumpEvery, every > 0, second > 0, second % every == 0 {
+                vm.nextSection()
+                vm.nextSection()
+                log.notice("SOAK double-jump at \(second, privacy: .public)s")
+            }
             // Loop the script so scroll keeps running for the whole take.
-            if !vm.isPlaying { vm.scroller.reset(); vm.togglePlay() }
+            // Only after the script ENDS, never on a pause: a person holding
+            // the phone during a soak must be able to pause, scroll and use
+            // voice tracking without the driver fighting them.
+            if !vm.isPlaying, vm.scroller.didReachEnd, !appState.voiceTracker.isActive {
+                vm.scroller.reset(); vm.togglePlay()
+            }
             sample("recording")
             if case .error = appState.recordingState.phase { break }
         }
@@ -103,21 +138,31 @@ enum RecordingSoak {
         sample("after-stop")
         if vm.isPlaying { vm.togglePlay() }
 
+        let url = writeReport(samples: samples, seconds: seconds,
+                              finalPhase: "\(appState.recordingState.phase)")
+        log.notice("SOAK DONE \(url.path, privacy: .public)")
+    }
+
+    @discardableResult
+    private static func writeReport(samples: [[String: Any]], seconds: Int, finalPhase: String) -> URL {
         let report: [String: Any] = [
             "requestedSeconds": seconds,
             "device": Self.machine(),
             "os": ProcessInfo.processInfo.operatingSystemVersionString,
             "quality": Prefs.recordingQuality,
             "fps": Prefs.recordingFramerate,
-            "finalPhase": "\(appState.recordingState.phase)",
+            "markerNudgeDisabled": markerNudgeDisabled,
+            "doubleJumpEvery": doubleJumpEvery ?? 0,
+            "metadataTrackPref": Prefs.recordingMarkerMetadataTrack,
+            "finalPhase": finalPhase,
             "samples": samples
         ]
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("SoakReport.json")
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: url)
+            try? data.write(to: url, options: .atomic)
         }
-        log.notice("SOAK DONE \(url.path, privacy: .public)")
+        return url
     }
 
     // MARK: Helpers
@@ -131,6 +176,14 @@ enum RecordingSoak {
             }
         }
         return kr == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
+    }
+
+    static func sessionInterrupted(_ session: AVCaptureSession) -> Bool {
+        #if os(iOS)
+        return session.isInterrupted
+        #else
+        return false
+        #endif
     }
 
     static func machine() -> String {

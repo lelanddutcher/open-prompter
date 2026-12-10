@@ -257,6 +257,13 @@ final class RecordingSession {
         var audioAppended = 0
         var audioNotReady = 0
         var captureDropped = 0
+        var markersWritten = 0
+        /// Outcome of the last `finishWriting` (status raw value, error text,
+        /// committed marker count). Survives the writer being cleared so a
+        /// diagnostic read after stop still sees why a take was lost.
+        var finalizeStatus = -1
+        var finalizeError: String?
+        var markersCommitted = 0
     }
 
     /// Snapshot of the take's health, for diagnostics.
@@ -318,6 +325,19 @@ final class RecordingSession {
     /// Bumped to 4 if dogfooding still shows black frames; reduced to 2 if
     /// the warmup is overkill on a future iOS / device.
     fileprivate static let warmupVideoFrames: Int = 3
+
+    /// Whether the capture writer carries the in-file marker tracks (timed
+    /// metadata + QuickTime chapter text). OFF: on iPhone 17 Pro Max with
+    /// iOS 27.3, ANY marker samples in the capture `AVAssetWriter` (live or
+    /// batched at finalize, text or metadata) make `finishWriting` fail with
+    /// -11800 / -17771 and the whole take is lost. Device bisect 2026-12-09:
+    /// no marker tracks → saved; chapter-only, metadata-only and live
+    /// metadata → failed, every run. The simulator accepts all of them, which
+    /// fits an iOS 27.x on-device change (GitHub #17, 3.1.2 reviews).
+    /// Markers still reach editors through the post-finalize XMP injection
+    /// (`XMPMarkerWriter`), which rewrites only `moov` of a finished file and
+    /// cannot lose the take. Re-enable only after a device soak passes.
+    nonisolated static let writesInFileMarkerTracks = false
 
     /// Live Activity handle for the in-flight recording, if any. Held
     /// strongly through the recording phase; ended on stop or failure.
@@ -934,7 +954,7 @@ final class RecordingSession {
         // labels a chapter — so a marker reads as a titled point.
         var metadataInput: AVAssetWriterInput?
         var metadataAdaptor: AVAssetWriterInputMetadataAdaptor?
-        if Prefs.recordingMarkerMetadataTrack {
+        if Self.writesInFileMarkerTracks, Prefs.recordingMarkerMetadataTrack {
             let spec: [String: Any] = [
                 kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier as String:
                     AVMetadataIdentifier.quickTimeUserDataFullName.rawValue,
@@ -954,7 +974,14 @@ final class RecordingSession {
                     outputSettings: nil,
                     sourceFormatHint: formatDescription
                 )
-                input.expectsMediaDataInRealTime = true
+                // Batch-written at `finishWriting`, like the chapter track —
+                // NOT appended live. On iPhone 17 Pro Max / iOS 27.3 the
+                // SECOND live marker sample flipped the writer to `.failed`
+                // (-11800 / -17771) every take (soak runs B and C,
+                // 2026-12-09): the "recording stops after a minute or two"
+                // reports. Nothing is appended during the take, so the real-time
+                // flag is off.
+                input.expectsMediaDataInRealTime = false
                 if writer.canAdd(input) {
                     writer.add(input)
                     // Associate the metadata track with the video track so a
@@ -990,7 +1017,7 @@ final class RecordingSession {
         // track is simply omitted — no crash, no effect on video/audio/markers.
         var chapterInput: AVAssetWriterInput?
         var chapterTextFormat: CMFormatDescription?
-        if Prefs.recordingMarkerChapterTrack,
+        if Self.writesInFileMarkerTracks, Prefs.recordingMarkerChapterTrack,
            let textFormat = ChapterTextTrack.makeTextFormatDescription() {
             let input = AVAssetWriterInput(
                 mediaType: .text,
@@ -1109,6 +1136,7 @@ final class RecordingSession {
             video: AVAssetWriterInput?,
             audio: AVAssetWriterInput?,
             metadata: AVAssetWriterInput?,
+            metadataAdaptor: AVAssetWriterInputMetadataAdaptor?,
             chapter: AVAssetWriterInput?,
             chapterTextFormat: CMFormatDescription?,
             markers: [RecordingMarker],
@@ -1116,7 +1144,7 @@ final class RecordingSession {
             lastPTS: CMTime?
         ) in
             (state.writer, state.videoInput, state.audioInput,
-             state.metadataInput, state.chapterInput, state.chapterTextFormat,
+             state.metadataInput, state.metadataAdaptor, state.chapterInput, state.chapterTextFormat,
              state.committedMarkers, state.sessionStartTime, state.lastVideoPTS)
         }
         let writerRef = snapshot.writer
@@ -1193,6 +1221,32 @@ final class RecordingSession {
                 // EVERY added input must be finished before `finishWriting`,
                 // or it waits forever on the unfinished input. `nil` means the
                 // input was never added (its pref is off) — nothing to finish.
+                // Timed-metadata track: one titled point per marker, written
+                // in one batch now that every marker time is known.
+                if let adaptor = snapshot.metadataAdaptor,
+                   let input = snapshot.metadata {
+                    for entry in metadataMarkerRanges(snapshot.markers) {
+                        var waited = 0
+                        while !input.isReadyForMoreMediaData
+                            && writer.status == .writing
+                            && waited < 200 {
+                            usleep(500)
+                            waited += 1
+                        }
+                        guard writer.status == .writing,
+                              input.isReadyForMoreMediaData else { break }
+                        let item = AVMutableMetadataItem()
+                        item.identifier = .quickTimeUserDataFullName
+                        item.dataType = kCMMetadataBaseDataType_UTF8 as String
+                        item.value = markerMetadataLabel(title: entry.title) as NSString
+                        if adaptor.append(AVTimedMetadataGroup(items: [item], timeRange: entry.range)) {
+                            self.writerStateLock.withLock { $0.counters.markersWritten += 1 }
+                        } else {
+                            break
+                        }
+                    }
+                }
+
                 snapshot.metadata?.markAsFinished()
                 snapshot.chapter?.markAsFinished()
                 snapshot.video?.markAsFinished()
@@ -1211,6 +1265,11 @@ final class RecordingSession {
             }
         }
 
+        writerStateLock.withLock { st in
+            st.counters.finalizeStatus = writerRef?.status.rawValue ?? -1
+            st.counters.finalizeError = writerRef?.error.map { RecordingSessionError.describe($0) }
+            st.counters.markersCommitted = snapshot.markers.count
+        }
         if let err = writerRef?.error {
             state.surfaceError(
                 RecordingSessionError.finalizeFailed(err.localizedDescription).localizedDescription ?? ""
@@ -1514,40 +1573,27 @@ final class RecordingSession {
             // `CMTime.invalid`; anchor it to the session start now that we
             // have one. Everything else clamps into the valid window.
             let rawTime = marker.time.isValid ? marker.time : sessionStart
-            let clamped = strictlyIncreasingMarkerTime(
+            var clamped = strictlyIncreasingMarkerTime(
                 clampMarkerTime(rawTime, lower: sessionStart, upper: lastPTS),
                 after: previousTime
             )
+            #if DEBUG
+            // On-device A/B for #17: reproduce the pre-fix timing.
+            if RecordingSoak.markerNudgeDisabled {
+                clamped = clampMarkerTime(rawTime, lower: sessionStart, upper: lastPTS)
+            }
+            #endif
             previousTime = clamped
             let committed = RecordingMarker(time: clamped, title: marker.title)
             committedThisPass.append(committed)
 
-            // Timed-metadata track — only if the adaptor exists (pref on), the
-            // writer is still healthy, AND the input can take data. The
-            // QuickTime chapter track is built separately at finalize from
-            // `committedMarkers`, so a marker is still recorded even when the
-            // metadata-track pref is off. Gating on `writer.status == .writing`
-            // stops us from appending into a writer that already failed (which
-            // would compound the failure), and `markerMetadataLabel` guarantees
-            // a NON-EMPTY value — an empty boxed-UTF-8 sample flips the writer
-            // to `.failed` (the manual-mark hang; see `markerMetadataLabel`).
-            if let adaptor = drained.adaptor,
-               let input = drained.input,
-               drained.writer?.status == .writing,
-               input.isReadyForMoreMediaData {
-                let item = AVMutableMetadataItem()
-                item.identifier = .quickTimeUserDataFullName
-                item.dataType = kCMMetadataBaseDataType_UTF8 as String
-                item.value = markerMetadataLabel(title: committed.title) as NSString
-                let group = AVTimedMetadataGroup(
-                    items: [item],
-                    timeRange: CMTimeRange(start: clamped, duration: .zero)
-                )
-                adaptor.append(group)
-            }
+            // The marker is only COMMITTED here. Committed markers feed the
+            // post-finalize XMP injection (and, if `writesInFileMarkerTracks`
+            // is ever re-enabled, the finalize-time metadata + chapter
+            // tracks). Nothing is appended to the capture writer live.
         }
 
-        // Accumulate for the finalize-time chapter track.
+        // Accumulate for the finalize-time metadata + chapter tracks.
         writerStateLock.withLock { state in
             state.committedMarkers.append(contentsOf: committedThisPass)
             state.lastMarkerTime = previousTime

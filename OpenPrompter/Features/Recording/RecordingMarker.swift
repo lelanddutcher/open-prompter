@@ -91,7 +91,33 @@ func strictlyIncreasingMarkerTime(_ t: CMTime, after previous: CMTime?) -> CMTim
     return CMTimeAdd(previous, CMTime(value: 1, timescale: 600))
 }
 
-/// Non-empty value for a marker's LIVE timed-metadata sample.
+/// Time ranges for the timed-metadata marker track, written at finalize.
+/// Each marker becomes a short point: one 1/30 s span, cut short where the
+/// next marker starts so samples never overlap. Input must already be in
+/// strictly increasing time order (`strictlyIncreasingMarkerTime` at drain);
+/// anything out of order or invalid is skipped rather than failing the take.
+func metadataMarkerRanges(
+    _ markers: [RecordingMarker],
+    pointDuration: CMTime = CMTime(value: 1, timescale: 30)
+) -> [(title: String?, range: CMTimeRange)] {
+    var result: [(title: String?, range: CMTimeRange)] = []
+    var lastStart: CMTime?
+    for (i, marker) in markers.enumerated() {
+        let start = marker.time
+        guard start.isValid else { continue }
+        if let lastStart, CMTimeCompare(start, lastStart) <= 0 { continue }
+        var duration = pointDuration
+        if i + 1 < markers.count, markers[i + 1].time.isValid {
+            let gap = CMTimeSubtract(markers[i + 1].time, start)
+            if CMTimeCompare(gap, .zero) > 0, CMTimeCompare(gap, duration) < 0 { duration = gap }
+        }
+        result.append((marker.title, CMTimeRange(start: start, duration: duration)))
+        lastStart = start
+    }
+    return result
+}
+
+/// Non-empty value for a marker's timed-metadata sample.
 ///
 /// ROOT CAUSE of the manual-mark save-hang: `AVAssetWriter`'s boxed-UTF-8
 /// timed-metadata sample rejects an EMPTY value. A manual mark stores
