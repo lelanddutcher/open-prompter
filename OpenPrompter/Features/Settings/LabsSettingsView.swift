@@ -164,7 +164,7 @@ struct LabsSettingsView: View {
         .padListWidth()
         .frame(maxWidth: .infinity)
         .navigationTitle("labs")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         #if DEBUG
         .alert(selfTestAlertTitle,
                isPresented: $selfTestAlertVisible,
@@ -305,7 +305,7 @@ struct LabsSettingsView: View {
     /// classic engine when the on-device model isn't ready.
     @ViewBuilder
     private var speechAnalyzerEngineRow: some View {
-        if #available(iOS 26, *) {
+        if #available(iOS 26, macOS 26, *) {
             Toggle("use iOS 26 speech engine (beta)", isOn: $voiceUseSpeechAnalyzer)
             Text("in-progress: routes voice tracking through the iOS 26 SpeechAnalyzer engine, which biases toward the script's distinctive names + jargon for tighter matches. falls back to the classic engine automatically when the on-device model isn't installed yet.")
                 .font(.system(size: 12))

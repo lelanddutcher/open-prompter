@@ -43,9 +43,20 @@ enum PermissionPrimer {
     /// Already-granted or already-denied permissions are skipped silently —
     /// this method is safe to call on every cold launch.
     static func requestAllIfNeeded() async {
+        #if os(macOS)
+        // Mac users expect to be asked in context, and a camera prompt on
+        // first launch reads as a red flag for an app that mostly shows
+        // text. Each feature asks for itself instead: the camera chip via
+        // `CameraStore.requestAccessIfNeeded`, recording via
+        // `RecordingSession`, and voice tracking via
+        // `VoiceTracker.requestAuthorization`, which also asks for the mic
+        // so the voice-first ordering trap described above cannot happen.
+        return
+        #else
         await requestCameraIfNeeded()
         await requestMicrophoneIfNeeded()
         await requestSpeechRecognitionIfNeeded()
+        #endif
     }
 
     /// Start the camera session for a RETURNING user whose persisted

@@ -2,7 +2,7 @@
 //  SystemModelScriptFormatter.swift
 //  OpenPrompter
 //
-//  The ONE file that imports FoundationModels. Gated `@available(iOS 26, *)`
+//  The ONE file that imports FoundationModels. Gated `@available(iOS 26, macOS 26, *)`
 //  and behind `#if canImport(FoundationModels)` so the app still compiles on
 //  toolchains / OSes without the framework. Everything outside this file
 //  sees only `any ScriptFormatting` — the protocol seam keeps FoundationModels
@@ -32,7 +32,7 @@ import Foundation
 import FoundationModels
 #endif
 
-@available(iOS 26, *)
+@available(iOS 26, macOS 26, *)
 struct SystemModelScriptFormatter: ScriptFormatting {
 
     /// Fixed generation temperature for all presets — low, so formatting is

@@ -35,11 +35,30 @@ enum PrefKey: String, CaseIterable {
     /// (never the `.md` on disk). Only meaningful while aggressive stripping
     /// is on; gentle mode keeps every cue visible on camera regardless.
     case stripStageDirections = "pref.stripStageDirections"
+    /// Three-way stage-direction display (`StageDirectionStyle`): hide, show
+    /// as text, or highlight. Supersedes `stripStageDirections`, which is
+    /// still written so an older build on a sibling device follows along.
+    case stageDirectionStyle = "pref.stageDirectionStyle"
+    /// Heading look in the prompter: "title" (large centred section title)
+    /// or "label" (small green monospace label, like a script slug).
+    case headingStyle = "pref.headingStyle"
+    /// Script text alignment in the prompter: "center" or "leading".
+    case textAlignment = "pref.textAlignment"
     case lastFileURL = "pref.lastFileURL"
     case onboardingCompleted = "pref.onboardingCompleted"
     case coachMarkPlayShown = "pref.coachMarkPlayShown"
     case coachMarkMirrorShown = "pref.coachMarkMirrorShown"
     case appearance = "pref.appearance"
+    /// macOS: the window floats above other apps (teleprompter over a call
+    /// or a recording app) and snaps to screen and window edges.
+    /// Device-local: a float preference is about one Mac's screen setup.
+    case macFloatWindow = "pref.mac.floatWindow"
+    /// macOS: while floating, keep the window out of screen sharing,
+    /// recordings and screenshots, so a call never shows the script.
+    case macHideFromCapture = "pref.mac.hideFromCapture"
+    /// Let a Mac, iPad or other iPhone control this device's prompter over
+    /// the local network / peer-to-peer. Off by default; per device.
+    case deviceRemoteHostEnabled = "pref.deviceRemote.hostEnabled"
     /// Master toggle for the Bluetooth remote feature (Feature 7).
     /// Default true so once Labs exposes Remote Control, the user gets
     /// keyboard/media-key control immediately without an extra step.
@@ -93,6 +112,8 @@ enum PrefKey: String, CaseIterable {
     /// (V2 Design 02 review note 8 collapsed the picker to two tiers).
     /// Mirrored to iCloud KVS so the user's preference travels.
     case recordingQuality = "pref.recording.quality"
+    /// Output resolution cap (`RecordingResolution`): full / uhd4K / hd1080.
+    case recordingResolution = "pref.recording.resolution"
     /// Recording framerate — `"fps24"`, `"fps30"`, or `"fps60"`. Default
     /// `"fps30"` (social-platform standard). Mirrored.
     case recordingFramerate = "pref.recording.framerate"
@@ -246,11 +267,17 @@ enum PrefKey: String, CaseIterable {
         case .aggressiveStripping: return true
         case .showReadingProgressBar: return true   // visible, as shipped
         case .stripStageDirections: return true
+        case .stageDirectionStyle: return StageDirectionStyle.highlight.rawValue
+        case .headingStyle: return "title"
+        case .textAlignment: return "center"
         case .lastFileURL: return ""
         case .onboardingCompleted: return false
         case .coachMarkPlayShown: return false
         case .coachMarkMirrorShown: return false
         case .appearance: return Prefs.Appearance.dark.rawValue
+        case .macFloatWindow: return false
+        case .macHideFromCapture: return true
+        case .deviceRemoteHostEnabled: return false
         case .remoteEnabled: return true
         case .useVolumeButtons: return false
         case .labsBluetoothRemote:
@@ -268,6 +295,7 @@ enum PrefKey: String, CaseIterable {
             return true
         case .coachMarkCameraStyleShown: return false
         case .recordingQuality:        return "high"
+        case .recordingResolution:     return RecordingResolution.default.rawValue
         case .recordingFramerate:      return "fps30"
         case .recordingMicSource:      return "builtin"
         case .recordingStabilization:  return "off"
@@ -518,6 +546,19 @@ enum Prefs {
     /// Stage-direction / camera-cue display stripping (V3 item 4). Selects the
     /// stage-direction-stripping `.aggressive` rules vs. the plain aggressive
     /// rules when aggressive stripping is on. Display-time only.
+    static var stageDirectionStyle: StageDirectionStyle {
+        get {
+            StageDirectionStyle(rawValue: defaults.string(forKey: PrefKey.stageDirectionStyle.rawValue) ?? "")
+                ?? .highlight
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: PrefKey.stageDirectionStyle.rawValue)
+            // Keep the legacy flag meaningful for older builds: only `.show`
+            // leaves cues in the spoken text.
+            stripStageDirections = newValue != .show
+        }
+    }
+
     static var stripStageDirections: Bool {
         get { defaults.bool(forKey: PrefKey.stripStageDirections.rawValue) }
         set { defaults.set(newValue, forKey: PrefKey.stripStageDirections.rawValue) }
@@ -661,7 +702,7 @@ enum Prefs {
                 return raw
             }
             // No stored value yet — pick the device-appropriate default.
-            #if canImport(ActivityKit)
+            #if os(iOS) // ActivityKit: Live Activities are iOS-only
             return RecordingIndicatorPref.default.rawValue
             #else
             return RecordingIndicatorPref.tallyOnly.rawValue

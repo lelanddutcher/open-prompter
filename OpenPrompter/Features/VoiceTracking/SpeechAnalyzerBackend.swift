@@ -13,8 +13,8 @@
 //  controller see no new shape.
 //
 //  ╭─────────────────────────── SAFETY POSTURE ──────────────────────────╮
-//  │ This whole type is `@available(iOS 26, *)`. `VoiceTracker` only      │
-//  │ instantiates it behind `if #available(iOS 26, *) &&                  │
+//  │ This whole type is `@available(iOS 26, macOS 26, *)`. `VoiceTracker` │
+//  │ only instantiates it behind `if #available(iOS 26, macOS 26, *) &&   │
 //  │ Prefs.voiceUseSpeechAnalyzer` — DEBUG-on / Release-OFF for the first │
 //  │ submission (per CLAUDE.md "don't promise a fix because the simulator │
 //  │ is happy"). The SDK's locale / asset-availability APIs are all       │
@@ -41,7 +41,7 @@ import AVFoundation
 import Foundation
 import Speech
 
-@available(iOS 26, *)
+@available(iOS 26, macOS 26, *)
 @MainActor
 final class SpeechAnalyzerBackend: SpeechBackend {
 

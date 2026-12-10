@@ -72,7 +72,52 @@ func clampMarkerTime(_ t: CMTime, lower: CMTime, upper: CMTime) -> CMTime {
     return t
 }
 
-/// Non-empty value for a marker's LIVE timed-metadata sample.
+/// Time for the next LIVE timed-metadata marker sample, strictly after the
+/// previous one.
+///
+/// ROOT CAUSE of "recording stops with an error after a minute or two":
+/// markers are anchored to the last video frame's PTS, so two markers queued
+/// between the same pair of frames (a section jump or voice-tracking jump
+/// past two headings, a drag, a heading directly followed by a `[MARK]` cue,
+/// or several display ticks per video frame on a 120 Hz screen) clamp to the
+/// SAME time. `AVAssetWriter` requires increasing sample times per track; a
+/// duplicate flips the writer to `.failed` (AVFoundationErrorDomain -11800,
+/// underlying -16364) within a few frames and the whole take is lost.
+/// Reproduced headlessly 2026-12-09. A colliding marker is nudged one 1/600 s
+/// tick past the previous one, which is far below one frame.
+func strictlyIncreasingMarkerTime(_ t: CMTime, after previous: CMTime?) -> CMTime {
+    guard let previous, previous.isValid, t.isValid else { return t }
+    guard CMTimeCompare(t, previous) <= 0 else { return t }
+    return CMTimeAdd(previous, CMTime(value: 1, timescale: 600))
+}
+
+/// Time ranges for the timed-metadata marker track, written at finalize.
+/// Each marker becomes a short point: one 1/30 s span, cut short where the
+/// next marker starts so samples never overlap. Input must already be in
+/// strictly increasing time order (`strictlyIncreasingMarkerTime` at drain);
+/// anything out of order or invalid is skipped rather than failing the take.
+func metadataMarkerRanges(
+    _ markers: [RecordingMarker],
+    pointDuration: CMTime = CMTime(value: 1, timescale: 30)
+) -> [(title: String?, range: CMTimeRange)] {
+    var result: [(title: String?, range: CMTimeRange)] = []
+    var lastStart: CMTime?
+    for (i, marker) in markers.enumerated() {
+        let start = marker.time
+        guard start.isValid else { continue }
+        if let lastStart, CMTimeCompare(start, lastStart) <= 0 { continue }
+        var duration = pointDuration
+        if i + 1 < markers.count, markers[i + 1].time.isValid {
+            let gap = CMTimeSubtract(markers[i + 1].time, start)
+            if CMTimeCompare(gap, .zero) > 0, CMTimeCompare(gap, duration) < 0 { duration = gap }
+        }
+        result.append((marker.title, CMTimeRange(start: start, duration: duration)))
+        lastStart = start
+    }
+    return result
+}
+
+/// Non-empty value for a marker's timed-metadata sample.
 ///
 /// ROOT CAUSE of the manual-mark save-hang: `AVAssetWriter`'s boxed-UTF-8
 /// timed-metadata sample rejects an EMPTY value. A manual mark stores

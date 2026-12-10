@@ -67,6 +67,7 @@ struct PrompterControlsView: View {
                     .animation(.easeInOut(duration: 0.12), value: vm.playTapConflict)
                     .animation(.easeInOut(duration: 0.12), value: vm.isPlaying)
                 }
+                .accessibilityIdentifier("prompter.play")
 
                 Button(action: onVoiceTap) {
                     HStack(spacing: 6) {

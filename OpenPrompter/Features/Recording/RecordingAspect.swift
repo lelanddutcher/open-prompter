@@ -177,6 +177,7 @@ enum RecordingAspect: String, CaseIterable, Codable, Hashable, Sendable {
     /// buffer the whole V3 §07 composition is built on. The pure-square
     /// `.square` and `.classic` (4:3) aren't affected. DO NOT change this
     /// swap without re-verifying via self-test on iPhone 17.
+    #if os(iOS)
     @available(iOS 26.0, *)
     var avAspectRatio: AVCaptureDevice.AspectRatio? {
         switch canonicalShape {
@@ -187,6 +188,7 @@ enum RecordingAspect: String, CaseIterable, Codable, Hashable, Sendable {
         case .legacyVertical9x16: return .ratio9x16  // unreachable after canonicalShape; matches .wide
         }
     }
+    #endif
 
     /// True for cases that can ONLY be honored on iOS 26+ (because the
     /// iPhone front sensor isn't natively that aspect and we'd need the

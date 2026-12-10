@@ -53,7 +53,9 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
+#if canImport(UIKit)
 import UIKit
+#endif
 
 #if DEBUG
 
@@ -758,6 +760,17 @@ enum RecordingSelfTest {
         return CGImageDestinationFinalize(dest) ? url : nil
     }
 
+    #if os(iOS)
+    private static var deviceModelName: String { UIDevice.current.model }
+    private static var osVersion: String { UIDevice.current.systemVersion }
+    #else
+    private static var deviceModelName: String { "Mac" }
+    private static var osVersion: String {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+    }
+    #endif
+
     private static func documentsURL() -> URL? {
         return try? FileManager.default.url(
             for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false
@@ -788,12 +801,14 @@ enum RecordingSelfTest {
         // answer to "does this device support ratio1x1?" — answers from
         // assumptions / Apple docs / past behaviour can be wrong.
         var supportedRaw: [String] = []
+        #if os(iOS)
         if #available(iOS 26.0, *), let device = CameraStore.selectFrontCameraDevice() {
             let allDeclared = Set(
                 device.formats.flatMap { $0.supportedDynamicAspectRatios.map { $0.rawValue } }
             )
             supportedRaw = allDeclared.sorted()
         }
+        #endif
 
         let modelIdentifier = OrientationPolicy.currentDeviceModelIdentifier
         let rotation = OrientationPolicy.rotationSource
@@ -807,8 +822,8 @@ enum RecordingSelfTest {
             deviceModelIdentifier: modelIdentifier,
             deviceGenerationHint: OrientationPolicy.DeviceGenerationHint
                 .from(modelIdentifier: modelIdentifier).rawValue,
-            deviceModelName: UIDevice.current.model,
-            iosVersion: UIDevice.current.systemVersion,
+            deviceModelName: Self.deviceModelName,
+            iosVersion: Self.osVersion,
             recordingQuality: Prefs.recordingQuality,
             recordingFramerate: Prefs.recordingFramerate,
             supportedDynamicAspectsRaw: supportedRaw,

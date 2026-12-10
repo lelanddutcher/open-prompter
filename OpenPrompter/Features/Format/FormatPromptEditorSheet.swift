@@ -58,9 +58,9 @@ struct FormatPromptEditorSheet: View {
                 }
             }
             .navigationTitle("edit prompts")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingBar) {
                     Button("Done") { dismiss() }
                 }
             }
@@ -129,7 +129,7 @@ private struct FormatPromptDetailEditor: View {
             }
         }
         .navigationTitle(store.preset(for: kind).name)
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .onAppear {
             let preset = store.preset(for: kind)
             draftPrompt = preset.prompt

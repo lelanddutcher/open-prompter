@@ -130,6 +130,9 @@ struct TeleprompterView: View {
     // so a Settings change applies on the next prompter open without a
     // manual rebuild of the view model.
     @AppStorage(PrefKey.remoteEnabled.rawValue) private var remoteEnabled: Bool = true
+    /// Script formatting (Reading settings): heading look and alignment.
+    @AppStorage(PrefKey.headingStyle.rawValue) private var headingStyleRaw: String = "title"
+    @AppStorage(PrefKey.textAlignment.rawValue) private var textAlignmentRaw: String = "center"
     @AppStorage(PrefKey.useVolumeButtons.rawValue) private var useVolumeButtons: Bool = false
 
     // Camera Style + PiP (V2 Feature 1). Read live so the camera section
@@ -154,6 +157,7 @@ struct TeleprompterView: View {
     // Stored VM state would go stale because Settings is presented modally
     // from the library, not the prompter.
     @AppStorage(PrefKey.prompterFont.rawValue) private var prompterFontRaw: String = PrompterFont.default.rawValue
+    @State private var prompterViewportWidth: CGFloat = 0
     private var prompterFont: PrompterFont {
         PrompterFont(rawValue: prompterFontRaw) ?? .default
     }
@@ -175,6 +179,14 @@ struct TeleprompterView: View {
     }
 
     var body: some View {
+        // Menu-bar commands (PrompterCommands) target whichever prompter has
+        // focus. Attached here rather than inside `prompterBody`, whose
+        // modifier chain is already at the type-checker's time limit.
+        prompterBody
+            .focusedSceneValue(\.prompterCommands, commandTarget)
+    }
+
+    private var prompterBody: some View {
         ZStack {
             // Backdrop — Prompter Black behind the scrolling text.
             Theme.bg.ignoresSafeArea()
@@ -535,6 +547,9 @@ struct TeleprompterView: View {
             return src.handle(press)
         }
         .task { await vm.load() }
+        #if DEBUG
+        .task { await RecordingSoak.run(appState: appState, vm: vm) }
+        #endif
         // 2.0.6: bootstrap the camera session on prompter open so a
         // fresh launch with `cameraStyle = .pip` shows a live preview
         // immediately. The OpenPrompterApp-level bootstrap can race
@@ -657,6 +672,20 @@ struct TeleprompterView: View {
                 }
                 vm.handleRemoteEvent(event)
             }
+        }
+        .task {
+            // Device remote (V4 Design 10): a paired Mac / iPad / iPhone
+            // drives this prompter through the same bus as every other
+            // remote, and sees its status. Status is sampled at 4 Hz and
+            // only sent when it changed.
+            let host = DeviceRemoteHost.shared
+            let bus = vm.remoteBus
+            host.attach(bus: bus) { index in vm.jumpToSection(index) }
+            while !Task.isCancelled {
+                host.update(deviceRemoteStatus)
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            host.detach(bus: bus)
         }
         .task {
             // Listen for file changes while this script is open.
@@ -845,12 +874,12 @@ struct TeleprompterView: View {
             // app can have, and it was unhandled anywhere until 3.2. Scoped to
             // the prompter (not the whole app) and cleared in `.onDisappear`,
             // so the library and Settings sleep normally.
-            UIApplication.shared.isIdleTimerDisabled = true
+            DisplaySleep.setPrevented(true)
         }
         .onDisappear {
             // Let the screen sleep again once we leave the prompter. Paired
             // with the enable in `.onAppear` — see the note there.
-            UIApplication.shared.isIdleTimerDisabled = false
+            DisplaySleep.setPrevented(false)
             mediaSource?.stop()
             gcKeyboardSource?.stop()
             gcMouseSource?.stop()
@@ -866,7 +895,7 @@ struct TeleprompterView: View {
             appState.voiceTracker.stop()
             appState.audioRouteMonitor.stop()
         }
-        .statusBarHidden()
+        .hiddenStatusBar()
         // The teleprompter reading view is ALWAYS dark, regardless of the
         // user's appearance preference. A bright screen behind teleprompter
         // glass creates glare and washes the reflection. The Settings
@@ -918,6 +947,12 @@ struct TeleprompterView: View {
     /// change from the phone-only era — flagged for review.
     private var scriptColumnMaxWidth: CGFloat {
         max(560, CGFloat(vm.fontSize) * 12)
+    }
+
+    /// Width the script column actually gets, so the editor preview can
+    /// wrap lines exactly where the prompter does.
+    private func scriptColumnWidth(viewportWidth: CGFloat) -> CGFloat {
+        min(max(0, viewportWidth - 48), scriptColumnMaxWidth)
     }
 
     @ViewBuilder
@@ -982,100 +1017,31 @@ struct TeleprompterView: View {
             // natively would race the offset shift and leave the user
             // unable to scrub back to earlier sections after long auto-scroll.
             .scrollDisabled(true)
-            .onAppear { vm.viewportHeight = geo.size.height }
+            .onAppear {
+                vm.viewportHeight = geo.size.height
+                prompterViewportWidth = geo.size.width
+            }
+            .onChange(of: geo.size.width) { _, new in
+                prompterViewportWidth = new
+            }
             .onChange(of: geo.size.height) { _, new in
                 vm.viewportHeight = new
             }
         }
     }
 
-    @ViewBuilder
+    /// One script block, rendered by the shared `PrompterBlockView` so the
+    /// editor preview and snapshot tests match the prompter exactly.
     private func blockView(for block: ScriptBlock) -> some View {
-        switch block {
-        case .heading(let level, let text):
-            // Headings stay in the brand monospace so they still feel
-            // like script section markers, regardless of which body font
-            // the user has picked.
-            Text(text)
-                .font(.system(size: headingSize(level: level), weight: .heavy, design: .monospaced))
-                .tracking(-vm.fontSize * 0.02)
-                .foregroundStyle(Theme.fg)
-                .multilineTextAlignment(.center)
-                .lineSpacing(vm.fontSize * 0.2)
-                .frame(maxWidth: .infinity, alignment: .center)
-
-        case .paragraph(let styled):
-            styledBodyText(styled)
-                .tracking(bodyTracking)
-                .foregroundStyle(Theme.fg)
-                .multilineTextAlignment(.center)
-                .lineSpacing(vm.fontSize * 0.45)
-                .frame(maxWidth: .infinity, alignment: .center)
-
-        case .bullet(let styled):
-            listRow(marker: "▸", text: styled)
-
-        case .numbered(let index, let styled):
-            listRow(marker: "\(index).", text: styled)
-        }
-    }
-
-    @ViewBuilder
-    private func listRow(marker: String, text: StyledText) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: vm.fontSize * 0.35) {
-            // Bullet markers stay monospace so numbers / arrows line up
-            // regardless of the body font. It's a structural element,
-            // not part of the reading line.
-            Text(marker)
-                .font(.system(size: vm.fontSize, weight: .bold, design: .monospaced))
-                .foregroundStyle(Theme.green)
-            styledBodyText(text)
-                .tracking(bodyTracking)
-                .foregroundStyle(Theme.fg)
-                .multilineTextAlignment(.leading)
-                .lineSpacing(vm.fontSize * 0.4)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, vm.fontSize * 0.25)
-    }
-
-    /// Compose a `Text` from a block's styled runs, applying the body font at
-    /// the per-run weight / slant so `**bold**` and `*italic*` render with the
-    /// markers gone but the emphasis intact (GitHub #3). Inline-code runs use
-    /// the body font too — current behavior — so only weight and slant vary.
-    /// A single unstyled run renders identically to the pre-#3 `Text(plain)`.
-    private func styledBodyText(_ styled: StyledText) -> Text {
-        guard !styled.runs.isEmpty else { return Text(verbatim: styled.plain) }
-        var result = Text(verbatim: "")
-        for run in styled.runs {
-            let font = prompterFont.swiftUIFont(
-                size: vm.fontSize,
-                weight: run.bold ? .bold : .regular,
-                italic: run.italic
-            )
-            result = result + Text(verbatim: run.text).font(font)
-        }
-        return result
-    }
-
-    /// Negative tracking works for monospace (tightens the loose default
-    /// spacing). Proportional body fonts already sit at their designed
-    /// spacing, so zero out tracking for anything other than Brand Mono.
-    private var bodyTracking: CGFloat {
-        switch prompterFont {
-        case .brandMono: return -vm.fontSize * 0.01
-        default:         return 0
-        }
-    }
-
-    private func headingSize(level: Int) -> CGFloat {
-        let multiplier: CGFloat
-        switch level {
-        case 1: multiplier = 1.45
-        case 2: multiplier = 1.25
-        default: multiplier = 1.1
-        }
-        return min(vm.fontSize * multiplier, 180)
+        PrompterBlockView(
+            block: block,
+            fontSize: vm.fontSize,
+            headingStyle: PrompterBlockView.HeadingStyle(prefValue: headingStyleRaw),
+            textAlignment: PrompterBlockView.textAlignment(prefValue: textAlignmentRaw),
+            prompterFont: prompterFont,
+            availableWidth: prompterViewportWidth > 0
+                ? scriptColumnWidth(viewportWidth: prompterViewportWidth) : nil
+        )
     }
 
     // MARK: - Camera helpers (V2 Feature 1)
@@ -1143,6 +1109,23 @@ struct TeleprompterView: View {
     /// Show the recording chip when Labs is on AND we have a live camera
     /// session — the user can't record without a preview. Mirrors the
     /// roadmap's "recording requires a live camera" gate.
+    /// What a connected device remote shows.
+    private var deviceRemoteStatus: PrompterStatus {
+        var status = PrompterStatus()
+        status.scriptTitle = vm.file.displayName
+        status.sections = vm.sectionTitles
+        status.currentSection = vm.currentSectionIndex
+        status.progress = Double(vm.readFraction)
+        status.isPlaying = vm.isPlaying
+        status.speed = vm.speed
+        status.voiceActive = appState.voiceTracker.isActive
+        status.recordingAvailable = showRecordingChip
+        if case .recording(let startedAt) = appState.recordingState.phase {
+            status.recordingStartedAt = startedAt
+        }
+        return status
+    }
+
     private var showRecordingChip: Bool {
         labsRecording && cameraStyle != .off
     }
@@ -1385,25 +1368,28 @@ struct TeleprompterView: View {
     /// button "pops out" into the pip toggle + REC in their normal spots.
     @ViewBuilder
     private var bottomChipStrip: some View {
-        ZStack {
-            // Side anchors: edit + sync pinned LEFT, mirror pinned RIGHT.
-            // These stay put in every state so the row has a stable frame and
-            // the mirror never collides with the centered controls.
+        // Three columns, not a ZStack: the side columns take EQUAL shares
+        // of whatever width the centre leaves, so the camera controls stay
+        // centred over the Play|Voice split AND the side chips can never
+        // slide under them. (In a ZStack the sync chip's "12M AGO" ran under
+        // a centred "enable camera" on iPhone 17e width.) The sync chip
+        // yields first by truncating inside its own column.
+        HStack(spacing: 8) {
+            // Edit + sync pinned LEFT.
             HStack(spacing: 8) {
                 editChip
                 syncChip
                     .layoutPriority(-1)
-                Spacer(minLength: 8)
-                mirrorStatusPill
-                    .layoutPriority(-1)
             }
-            // Camera controls CENTERED on the full row — dead over the
-            // Play|Voice split directly below — consistently whether the
-            // camera is off (a single "enable camera" button) or on (the pip
-            // toggle + REC + mid-take Mark cluster). Centering BOTH states was
-            // the dogfood ask: the ON cluster used to be left-anchored, which
-            // left a weird gap on the right.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Camera controls CENTERED on the row whether the camera is off
+            // (a single "enable camera" button) or on (pip toggle + REC +
+            // mid-take Mark cluster) — the dogfood ask.
             centeredCameraControls
+                .fixedSize()
+            // Mirror pinned RIGHT.
+            mirrorStatusPill
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .animation(.easeInOut(duration: 0.18), value: cameraStyle)
@@ -1414,8 +1400,13 @@ struct TeleprompterView: View {
                 initialOffset: vm.sourceOffsetForCurrentView(),
                 onSaved: {
                     Task { await vm.reload() }
-                }
+                },
+                previewLayout: PrompterPreviewLayout(
+                    columnWidth: scriptColumnWidth(viewportWidth: prompterViewportWidth),
+                    fontSize: CGFloat(vm.fontSize)
+                )
             )
+            .editorSheetSizing()
         }
         // Refresh the "x min ago" label once a minute while visible.
         .task {
@@ -1592,6 +1583,18 @@ struct TeleprompterView: View {
     }
 
     // MARK: - Voice tracking orchestration (V2 Feature 5)
+
+    /// What the menu-bar commands drive while this prompter has focus. Play
+    /// goes through the on-screen button's handler so a voice/play conflict
+    /// flashes instead of silently fighting; the rest are remote actions.
+    private var commandTarget: PrompterCommandTarget {
+        PrompterCommandTarget(
+            perform: { event in
+                if event == .playPause { handlePlayTap() } else { vm.handleRemoteEvent(event) }
+            },
+            toggleVoice: { handleVoiceTap() }
+        )
+    }
 
     /// Tap handler for the PLAY half of the bottom row. Stops voice
     /// tracking first (mutually exclusive) then runs the existing play
@@ -1853,6 +1856,9 @@ struct TeleprompterView: View {
         // Script-marker crossings (H0b). Runs every tick while playing or
         // voice-tracking; the internal recording gate makes it inert otherwise.
         dispatchScriptMarkersIfRecording()
+        #if DEBUG
+        RecordingSoak.recordTick(offset: vm.scroller.offset)
+        #endif
         if appState.voiceTracker.isActive {
             // Keep the aligner's visible-range constraint in sync with
             // current scroll geometry so a generic word can't match an

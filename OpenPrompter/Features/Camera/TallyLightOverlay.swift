@@ -25,7 +25,9 @@
 //
 
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 struct TallyLightOverlay: View {
     /// Drives the pulse. When false, the overlay renders nothing — the
@@ -58,10 +60,15 @@ struct TallyLightOverlay: View {
     /// backing the active window scene; fall back to a square corner when
     /// there is no scene rather than inheriting a phone-shaped radius.
     static var hostCornerRadius: CGFloat {
+        #if os(macOS)
+        // The border hugs the window's content, whose corners macOS draws.
+        return 0
+        #else
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
         guard let screen = scene?.screen else { return 0 }
         return screen.displayCornerRadius
+        #endif
     }
 
     var body: some View {
@@ -106,6 +113,7 @@ struct TallyLightOverlay: View {
     }
 }
 
+#if os(iOS)
 extension UIScreen {
     /// The corner radius of the device's display, in points. Returns 0 on
     /// devices with square corners (iPhone SE 2/3, iPad).
@@ -122,3 +130,4 @@ extension UIScreen {
         return key.flatMap { value(forKey: $0) as? CGFloat } ?? 0
     }
 }
+#endif

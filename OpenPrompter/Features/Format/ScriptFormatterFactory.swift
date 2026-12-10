@@ -10,7 +10,7 @@
 //
 //  No FoundationModels import here — the type reference to
 //  `SystemModelScriptFormatter` is only reachable under the `#available`
-//  branch, and that type is itself `@available(iOS 26, *)`, so this file
+//  branch, and that type is itself `@available(iOS 26, macOS 26, *)`, so this file
 //  compiles down to iOS 17.
 //
 
@@ -21,7 +21,7 @@ enum ScriptFormatterFactory {
     /// this once and holds the result; tests inject a `MockScriptFormatter`
     /// directly instead of going through the factory.
     static func make() -> any ScriptFormatting {
-        if #available(iOS 26, *) {
+        if #available(iOS 26, macOS 26, *) {
             return SystemModelScriptFormatter()
         }
         return NoopScriptFormatter(reason: .unavailableOSTooOld)

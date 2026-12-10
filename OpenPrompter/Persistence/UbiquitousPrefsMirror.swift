@@ -52,6 +52,9 @@ enum UbiquitousPrefsMirror {
         // display-formatting preference the user expects to follow them across
         // devices, so it mirrors alongside `aggressiveStripping`.
         .stripStageDirections,
+        .stageDirectionStyle,
+        .headingStyle,
+        .textAlignment,
         .appearance,
         // Camera Style + PiP (V2 Feature 1). The labs flag and the coach
         // mark stay device-local: a flag that's on for one device shouldn't

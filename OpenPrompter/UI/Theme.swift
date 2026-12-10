@@ -15,9 +15,14 @@
 //
 
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 // MARK: - Dynamic color helper
+
+#if canImport(UIKit)
+typealias PlatformColor = UIColor
 
 extension UIColor {
     /// Build a `UIColor` that resolves to `dark` in dark mode and `light`
@@ -30,8 +35,30 @@ extension UIColor {
     }
 }
 
-private func rgb(_ r: Int, _ g: Int, _ b: Int) -> UIColor {
-    UIColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+private extension Color {
+    init(platformColor: PlatformColor) { self.init(uiColor: platformColor) }
+}
+#else
+import AppKit
+typealias PlatformColor = NSColor
+
+extension NSColor {
+    /// The AppKit twin of the UIKit helper: resolves against the drawing
+    /// appearance, so the token flips when the window's appearance does.
+    fileprivate static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        }
+    }
+}
+
+private extension Color {
+    init(platformColor: PlatformColor) { self.init(nsColor: platformColor) }
+}
+#endif
+
+private func rgb(_ r: Int, _ g: Int, _ b: Int) -> PlatformColor {
+    PlatformColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
 }
 
 enum Theme {
@@ -49,38 +76,38 @@ enum Theme {
     //   ghost    = #8F8F88
 
     /// Primary backdrop. Prompter Black in dark; Paper-tinted in light.
-    static let bg = Color(uiColor: UIColor.dynamic(
+    static let bg = Color(platformColor: PlatformColor.dynamic(
         light: rgb(0xF4, 0xF4, 0xF2),
         dark:  rgb(0x0A, 0x0A, 0x0B)
     ))
     /// Cards / elevated surfaces. Rig Gray in dark; near-white in light.
-    static let surface = Color(uiColor: UIColor.dynamic(
+    static let surface = Color(platformColor: PlatformColor.dynamic(
         light: rgb(0xFF, 0xFF, 0xFF),
         dark:  rgb(0x13, 0x13, 0x16)
     ))
     /// Dividers, inactive pills, input bg. Mount Gray in dark; soft gray in light.
-    static let surface2 = Color(uiColor: UIColor.dynamic(
+    static let surface2 = Color(platformColor: PlatformColor.dynamic(
         light: rgb(0xEC, 0xEC, 0xE6),
         dark:  rgb(0x1D, 0x1D, 0x22)
     ))
     /// 1px hairline border.
-    static let border = Color(uiColor: UIColor.dynamic(
+    static let border = Color(platformColor: PlatformColor.dynamic(
         light: rgb(0xE6, 0xE6, 0xE0),
         dark:  rgb(0x26, 0x26, 0x2C)
     ))
 
     /// Primary text. Paper in dark; Prompter Black in light.
-    static let fg = Color(uiColor: UIColor.dynamic(
+    static let fg = Color(platformColor: PlatformColor.dynamic(
         light: rgb(0x0A, 0x0A, 0x0B),
         dark:  rgb(0xF4, 0xF4, 0xF2)
     ))
     /// Secondary text.
-    static let muted = Color(uiColor: UIColor.dynamic(
+    static let muted = Color(platformColor: PlatformColor.dynamic(
         light: rgb(0x55, 0x55, 0x4F),
         dark:  rgb(0xB5, 0xB5, 0xB0)
     ))
     /// Placeholders, disabled, tertiary labels.
-    static let ghost = Color(uiColor: UIColor.dynamic(
+    static let ghost = Color(platformColor: PlatformColor.dynamic(
         light: rgb(0x8F, 0x8F, 0x88),
         dark:  rgb(0x6A, 0x6A, 0x65)
     ))

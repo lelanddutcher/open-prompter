@@ -104,6 +104,57 @@ final class PrompterViewModelLineNavTests: XCTestCase {
         XCTAssertGreaterThan(vm.scroller.offset, 0)
     }
 
+    // MARK: - measured section navigation (device remote)
+
+    /// Blocks of very different heights: the index estimate would put the
+    /// eye-line in the wrong section; measured frames must not.
+    private func makeMeasuredViewModel() -> PrompterViewModel {
+        let vm = makeViewModel()
+        vm.parsed = ParsedScript(blocks: [
+            .heading(level: 1, text: "Intro"),                    // 0
+            .paragraph(StyledText(plain: "very long intro")),     // 1, 2000 pt tall
+            .heading(level: 2, text: "Middle"),                   // 2
+            .paragraph(StyledText(plain: "short")),               // 3
+            .heading(level: 2, text: "End"),                      // 4
+            .paragraph(StyledText(plain: "short")),               // 5
+        ])
+        vm.blockFrames = [
+            0: BlockFrame(minY: 250, height: 100),
+            1: BlockFrame(minY: 380, height: 2000),
+            2: BlockFrame(minY: 2400, height: 100),
+            3: BlockFrame(minY: 2520, height: 100),
+            4: BlockFrame(minY: 2640, height: 100),
+            5: BlockFrame(minY: 2760, height: 100),
+        ]
+        return vm
+    }
+
+    func testJumpToSectionPutsHeadingOnEyeLine() {
+        let vm = makeMeasuredViewModel()
+        vm.jumpToSection(1)   // "Middle"
+        XCTAssertEqual(vm.scroller.offset, 2400 - 250, accuracy: 0.001)
+        XCTAssertEqual(vm.currentSectionIndex, 1)
+    }
+
+    func testNextSectionUsesMeasuredFrames() {
+        let vm = makeMeasuredViewModel()
+        vm.scroller.seek(to: 0, maxOffset: vm.maxScrollOffset)
+        vm.nextSection()
+        XCTAssertEqual(vm.currentSectionIndex, 1, "offset \(vm.scroller.offset)")
+        vm.nextSection()
+        XCTAssertEqual(vm.currentSectionIndex, 2)
+        vm.prevSection()
+        XCTAssertEqual(vm.currentSectionIndex, 1)
+    }
+
+    func testSectionTitlesAndOutOfRangeJump() {
+        let vm = makeMeasuredViewModel()
+        XCTAssertEqual(vm.sectionTitles, ["Intro", "Middle", "End"])
+        vm.scroller.seek(to: 100, maxOffset: vm.maxScrollOffset)
+        vm.jumpToSection(9)
+        XCTAssertEqual(vm.scroller.offset, 100, accuracy: 0.001)
+    }
+
     // MARK: - jump to end (3.2)
     //
     // `restart` (top of script) shipped without a bottom counterpart, so a

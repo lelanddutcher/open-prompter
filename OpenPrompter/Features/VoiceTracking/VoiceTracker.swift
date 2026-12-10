@@ -330,6 +330,22 @@ final class VoiceTracker {
             completion(authorization)
             return
         }
+        #if os(macOS)
+        // macOS skips the launch-time primer, so the mic is asked for here,
+        // before speech. Without mic access the audio engine has no input
+        // and the recognizer would hear silence.
+        Task { @MainActor in
+            if AVAudioApplication.shared.recordPermission == .undetermined {
+                _ = await AVAudioApplication.requestRecordPermission()
+            }
+            self.requestSpeechAuthorization(completion)
+        }
+        #else
+        requestSpeechAuthorization(completion)
+        #endif
+    }
+
+    private func requestSpeechAuthorization(_ completion: @escaping @MainActor (VoiceTrackerAuthorizationStatus) -> Void) {
         SFSpeechRecognizer.requestAuthorization { [weak self] status in
             let mapped = VoiceTrackerAuthorizationStatus(status)
             Task { @MainActor in
@@ -364,7 +380,7 @@ final class VoiceTracker {
         // Backend choice is the ONE version branch in the whole feature:
         // iOS 26 SpeechAnalyzer when available AND the Labs pref is on;
         // otherwise the shipped SFSpeechRecognizer path.
-        if #available(iOS 26, *), Prefs.voiceUseSpeechAnalyzer {
+        if #available(iOS 26, macOS 26, *), Prefs.voiceUseSpeechAnalyzer {
             let analyzer = SpeechAnalyzerBackend()
             // The analyzer's availability is only knowable asynchronously
             // (§6.2), so a synchronous `true` means "committed to trying".

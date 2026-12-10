@@ -22,12 +22,15 @@
 //
 
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 #if canImport(AVKit)
 import AVKit
 #endif
 
+#if os(iOS)
 /// SwiftUI representable that hosts an `AVCaptureEventInteraction` on a
 /// hidden UIView. The view stays installed under the prompter chrome and
 /// the interaction runs whenever its `isEnabled` flag is true.
@@ -96,3 +99,14 @@ struct HardwareCaptureBridge: UIViewRepresentable {
         }
     }
 }
+#else
+/// macOS has no volume buttons, Camera Control, or Action button for an app
+/// to claim, so the bridge is an empty view with the same signature.
+struct HardwareCaptureBridge: View {
+    var isEnabled: Bool
+    var onPrimary: () -> Void
+    var onSecondary: () -> Void
+
+    var body: some View { EmptyView() }
+}
+#endif

@@ -29,7 +29,9 @@ import Observation
 import os
 
 #if canImport(UIKit)
+#if canImport(UIKit)
 import UIKit
+#endif
 #endif
 
 #if DEBUG
@@ -247,6 +249,14 @@ final class CameraStore {
         // holds it weakly, so the store stays the owner and a torn-down store
         // silently drops the app back to zero-delta (portrait) behaviour.
         OrientationPolicy.rotationSource = self.rotationBox
+        #if os(iOS)
+        // The capture session must NOT configure the shared audio session.
+        // Left on (the default), it forces the built-in mic and drops the
+        // Bluetooth options, so AirPods were never listed or recorded
+        // (GitHub issue #12). `AudioSessionCoordinator` owns the session; we
+        // claim `.camera` there for as long as the session runs.
+        session.automaticallyConfiguresApplicationAudioSession = false
+        #endif
     }
 
     /// The video device currently attached to the session, if any. Read by
@@ -533,6 +543,17 @@ final class CameraStore {
             isSessionRunning = true
             return
         }
+        // When the session carries a mic input, the shared audio session must
+        // be set up for input BEFORE it starts running (the capture session
+        // no longer does this itself — see `init`). Idempotent. Without mic
+        // permission no audio input is attached, and claiming would switch
+        // the app to a non-mixable `.playAndRecord` session that stops the
+        // user's music for nothing — so only claim when the mic can attach,
+        // and drop the claim below if attaching failed anyway.
+        let micMayAttach = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if micMayAttach {
+            AudioSessionCoordinator.shared.claim(.camera, configuration: .capture)
+        }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             sessionQueue.async {
                 // Only wrap a begin/commit when we actually need to attach
@@ -549,6 +570,7 @@ final class CameraStore {
                     self.session.startRunning()
                 }
                 let running = self.session.isRunning
+                let hasMic = self.currentAudioInput != nil
                 #if DEBUG
                 behindLog.info(
                     "performStart complete running=\(running, privacy: .public) hasInput=\(self.currentInput != nil, privacy: .public)"
@@ -556,6 +578,9 @@ final class CameraStore {
                 #endif
                 Task { @MainActor in
                     self.isSessionRunning = running
+                    if micMayAttach && !hasMic {
+                        AudioSessionCoordinator.shared.release(.camera)
+                    }
                     if didReconfigure {
                         // Bump the version so SwiftUI views that read it
                         // re-evaluate, giving CameraPreview a chance to
@@ -606,6 +631,8 @@ final class CameraStore {
                 }
             }
         }
+        // The mic input is detached; recording / voice keep their own claims.
+        AudioSessionCoordinator.shared.release(.camera)
     }
 
     /// Build and attach the front-camera input. Must be called inside a
@@ -653,7 +680,9 @@ final class CameraStore {
         // Set sessionPreset = .inputPriority BEFORE writing activeFormat.
         // Named presets (.high, .hd1920x1080, etc.) silently win over
         // explicit format assignments at commitConfiguration time.
+        #if os(iOS)
         session.sessionPreset = .inputPriority
+        #endif
 
         // Resolve the user's fps target and aspect-shape choice, then run
         // the tiered selection. Shape defaults to `.wide` (16:9) for fresh
@@ -685,12 +714,16 @@ final class CameraStore {
             // declared aspect) when the format supports it. On iPhone 17
             // family front camera this is what gives us the full square
             // sensor readout (true open gate).
+            #if os(iOS)
             if #available(iOS 26.0, *), let aspect = choice.dynamicAspect {
                 device.setDynamicAspectRatio(aspect, completionHandler: nil)
                 _requestedDynamicAspectRaw = aspect.rawValue
             } else {
                 _requestedDynamicAspectRaw = nil
             }
+            #else
+            _requestedDynamicAspectRaw = nil
+            #endif
 
             // Pin the framerate while we're inside lockForConfiguration —
             // we already verified the chosen format supports `fps` in
@@ -805,12 +838,23 @@ final class CameraStore {
         }
     }
 
-    /// Resolve the user's pinned mic source, if currently connected.
-    /// Mirrors the helper RecordingSession used to own; we hoist it here
-    /// because audio attachment now lives at session-config time.
+    /// Resolve the capture device for the user's pinned mic source.
+    ///
+    /// iOS: there is exactly one audio capture device, and it records
+    /// whatever input the shared `AVAudioSession` is routed to. The pin is a
+    /// session PORT UID, which never matches a capture device's `uniqueID`,
+    /// so the pin is applied on the audio session instead
+    /// (`AudioSessionCoordinator` → `setPreferredInput`). Here we just take
+    /// the one device.
+    ///
+    /// macOS: each mic is its own capture device and the pin holds its
+    /// `uniqueID`.
     nonisolated private static func preferredAudioDevice() -> AVCaptureDevice? {
-        let pin = Prefs.recordingMicSource ?? "builtin"
-        if pin == "auto" || pin == "builtin" {
+        #if os(iOS)
+        return AVCaptureDevice.default(for: .audio)
+        #else
+        let pin = Prefs.recordingMicSource ?? MicInputPlan.builtInPin
+        if pin == MicInputPlan.autoPin || pin == MicInputPlan.builtInPin {
             return AVCaptureDevice.default(for: .audio)
         }
         // The pin holds a port UID. Find a matching capture device by
@@ -821,6 +865,7 @@ final class CameraStore {
             position: .unspecified
         )
         return session.devices.first { $0.uniqueID == pin } ?? AVCaptureDevice.default(for: .audio)
+        #endif
     }
 
     /// Probe both `.builtInWideAngleCamera` and `.builtInUltraWideCamera`
@@ -830,11 +875,19 @@ final class CameraStore {
     /// format with `supportedDynamicAspectRatios` populated (iOS 26+) — that's
     /// the indicator that this hardware can do dynamic 1×1. Otherwise we
     /// prefer wide-angle (the historic default), then ultra-wide.
+    #if os(iOS)
+    nonisolated private static let frontCameraDeviceTypes: [AVCaptureDevice.DeviceType] =
+        [.builtInWideAngleCamera, .builtInUltraWideCamera]
+    #else
+    nonisolated private static let frontCameraDeviceTypes: [AVCaptureDevice.DeviceType] =
+        [.builtInWideAngleCamera]
+    #endif
+
     nonisolated static func selectFrontCameraDevice() -> AVCaptureDevice? {
         // Build a discovery session probing both device types so iPhone 17's
         // ultra-wide square sensor is visible alongside the legacy wide-angle.
         let discovery = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera],
+            deviceTypes: Self.frontCameraDeviceTypes,
             mediaType: .video,
             position: .front
         )
@@ -843,6 +896,7 @@ final class CameraStore {
 
         // iOS 26+: prefer the device that exposes dynamic-aspect formats —
         // that's the iPhone 17 square sensor pathway.
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             let dynamicRich = candidates
                 .map { device -> (device: AVCaptureDevice, count: Int) in
@@ -857,6 +911,7 @@ final class CameraStore {
                 return pick.device
             }
         }
+        #endif
 
         // Fallback ordering: wide-angle first (historic default), then
         // ultra-wide. On iPhone 17 with iOS < 26 this lands on wide-angle
@@ -924,9 +979,11 @@ final class CameraStore {
             (min: range.minFrameRate, max: range.maxFrameRate)
         }
         var dynamicRatios: [String] = []
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             dynamicRatios = format.supportedDynamicAspectRatios.map { $0.rawValue }
         }
+        #endif
         return (
             format,
             FormatDescriptor(
@@ -947,6 +1004,7 @@ final class CameraStore {
     /// declare dynamic-aspect support).
     struct OpenGateChoice {
         let format: AVCaptureDevice.Format
+        #if os(iOS)
         @available(iOS 26.0, *)
         var dynamicAspect: AVCaptureDevice.AspectRatio? {
             get {
@@ -954,13 +1012,16 @@ final class CameraStore {
                 return AVCaptureDevice.AspectRatio(rawValue: raw)
             }
         }
+        #endif
         fileprivate let _dynamicAspectRaw: String?
 
+        #if os(iOS)
         @available(iOS 26.0, *)
         init(format: AVCaptureDevice.Format, dynamicAspect: AVCaptureDevice.AspectRatio?) {
             self.format = format
             self._dynamicAspectRaw = dynamicAspect?.rawValue
         }
+        #endif
 
         init(format: AVCaptureDevice.Format, dynamicAspectRaw: String?) {
             self.format = format
@@ -1140,10 +1201,21 @@ final class CameraStore {
             if let best = matching.max(by: byPixelArea) {
                 return (best.index, requestedRaw)
             }
-            // No format declares the requested aspect. Fall through to
-            // Step 3 — pre-iOS-26 OSes land here too because no descriptor
-            // has `supportsDynamicAspectRatios == true`. The user gets the
-            // largest native-aspect format and reframes in post.
+            // No format declares the requested aspect. Pre-iOS-26 OSes and
+            // older front cameras land here (no `supportsDynamicAspectRatios`).
+            //
+            // GitHub #6: for the 16:9 shape, prefer a NATIVE 16:9 format
+            // (1920×1080 / 3840×2160) over the largest 4:3 readout, the way
+            // the stock Camera app's video mode does. Its buffer is the same
+            // LANDSCAPE shape the 4:3 fallback produced, so OrientationPolicy
+            // applies the identical transform; only the crop changes, and a
+            // portrait hold now records true 9:16 instead of ~3:4.
+            if userAspect.canonicalShape == .wide,
+               let native = candidates.filter({ isNativeSixteenByNine($0.descriptor) }).max(by: byPixelArea) {
+                return (native.index, nil)
+            }
+            // Otherwise Step 3: the largest native-aspect format; the user
+            // reframes in post.
         }
 
         // Step 3: fallback — largest pixel-area candidate, native aspect.
@@ -1151,6 +1223,14 @@ final class CameraStore {
             return (best.index, nil)
         }
         return nil
+    }
+
+    /// True for a format whose native frame is 16:9 in either orientation.
+    nonisolated static func isNativeSixteenByNine(_ d: FormatDescriptor) -> Bool {
+        let long = Double(max(d.width, d.height))
+        let short = Double(min(d.width, d.height))
+        guard short > 0 else { return false }
+        return abs(long / short - 16.0 / 9.0) < 0.02
     }
 
     /// Sort comparator — a < b when a's pixel area is smaller. Used with
@@ -1186,6 +1266,7 @@ final class CameraStore {
         // openGate / 4:3 (classic) / 16:9 (wide) work everywhere.
         var supported: Set<RecordingAspect> = [.openGate, .classic, .wide]
 
+        #if os(iOS)
         guard #available(iOS 26.0, *) else {
             return supported
         }
@@ -1198,6 +1279,7 @@ final class CameraStore {
             device.formats.flatMap { $0.supportedDynamicAspectRatios.map { $0.rawValue } }
         )
         if declared.contains("AVCaptureAspectRatio1x1")  { supported.insert(.square) }
+        #endif
         return supported
     }
 

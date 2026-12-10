@@ -128,7 +128,7 @@ struct SettingsHomeView: View {
                             .padListWidth()
                             .frame(maxWidth: .infinity)
                             .navigationTitle("bluetooth remote")
-                            .navigationBarTitleDisplayMode(.inline)
+                            .inlineNavigationTitle()
                         } label: {
                             settingsRow(
                                 title: "bluetooth remote",
@@ -136,6 +136,16 @@ struct SettingsHomeView: View {
                                 systemImage: "keyboard"
                             )
                         }
+                    }
+
+                    NavigationLink {
+                        DeviceRemoteSettingsView()
+                    } label: {
+                        settingsRow(
+                            title: "other devices",
+                            subtitle: "control this prompter from your Mac, iPad or iPhone, or control another",
+                            systemImage: "macbook.and.iphone"
+                        )
                     }
                 }
 
@@ -162,9 +172,9 @@ struct SettingsHomeView: View {
                 }
             }
             .navigationTitle("settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .leadingBar) {
                     Button("Done") { dismiss() }
                 }
             }

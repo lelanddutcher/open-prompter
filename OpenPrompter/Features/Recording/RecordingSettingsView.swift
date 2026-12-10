@@ -23,6 +23,7 @@ struct RecordingSettingsView: View {
     // view without re-mounting the prompter.
     @AppStorage(PrefKey.recordingQuality.rawValue) private var qualityRaw: String = "high"
     @AppStorage(PrefKey.recordingFramerate.rawValue) private var framerateRaw: String = "fps30"
+    @AppStorage(PrefKey.recordingResolution.rawValue) private var resolutionRaw: String = "full"
     @AppStorage(PrefKey.recordingAspect.rawValue) private var aspectRaw: String = "ratio16x9"
     @AppStorage(PrefKey.recordingStabilization.rawValue) private var stabilizationRaw: String = "off"
     @AppStorage(PrefKey.recordingCountdown.rawValue) private var countdownRaw: String = "three"
@@ -52,6 +53,16 @@ struct RecordingSettingsView: View {
                 }
                 .pickerStyle(.menu)
                 Text("standard is fine for social. high gives more headroom for editing.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+
+                Picker("resolution", selection: $resolutionRaw) {
+                    ForEach(RecordingResolution.allCases, id: \.rawValue) { r in
+                        Text(r.displayName).tag(r.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                Text("full keeps every pixel the camera gives you, for reframing in post. 4k and 1080p make smaller files that upload faster.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
 
@@ -99,7 +110,7 @@ struct RecordingSettingsView: View {
                 Picker("preferred input", selection: $pinnedMic) {
                     Text("auto").tag("auto")
                     Text("built-in").tag("builtin")
-                    ForEach(routeMonitor.availableInputs) { input in
+                    ForEach(routeMonitor.selectableInputs) { input in
                         Text(input.displayName).tag(input.id)
                     }
                     // If the user pinned an accessory that isn't currently
@@ -114,6 +125,28 @@ struct RecordingSettingsView: View {
                 .pickerStyle(.menu)
                 .onChange(of: pinnedMic) { _, new in
                     Prefs.recordingMicSource = new
+                    // Re-route a live capture session to the new pick now,
+                    // not at the next take.
+                    AudioSessionCoordinator.shared.refreshInputRouting()
+                }
+                // `availableInputs` only lists ports for the session's
+                // current category. Put the session in the capture category
+                // (Bluetooth allowed, not activated) while the picker is on
+                // screen so AirPods and other headsets are listed.
+                .onAppear {
+                    AudioSessionCoordinator.shared.claim(.inputDiscovery, configuration: .inputDiscovery)
+                    routeMonitor.refresh()
+                    // 3.1 listed the built-in mic as its own row, so a user may
+                    // have pinned its port UID. 3.2 lists it once, as
+                    // "built-in"; map the old pin so the picker shows it.
+                    if routeMonitor.availableInputs.contains(where: {
+                        $0.id == pinnedMic && $0.portType == AudioPortType.builtInMic
+                    }) {
+                        pinnedMic = MicInputPlan.builtInPin
+                    }
+                }
+                .onDisappear {
+                    AudioSessionCoordinator.shared.release(.inputDiscovery)
                 }
                 Text("auto lets ios pick — it can grab whatever bluetooth headset you have nearby. built-in is safer if you keep airpods on your desk.")
                     .font(.system(size: 12))
@@ -201,7 +234,7 @@ struct RecordingSettingsView: View {
 
     private func pinIfNotConnected() -> String? {
         guard pinnedMic != "auto", pinnedMic != "builtin" else { return nil }
-        let connected = Set(routeMonitor.availableInputs.map { $0.id })
+        let connected = Set(routeMonitor.selectableInputs.map { $0.id })
         if connected.contains(pinnedMic) { return nil }
         return pinnedMic
     }

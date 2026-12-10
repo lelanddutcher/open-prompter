@@ -167,6 +167,7 @@ final class AppState {
     func returnToPicker() {
         stopWatcher()
         BookmarkStore.clear()
+        usesAppScriptsFolder = false
         folderURL = nil
         folderIsAccessible = false
         route = .picker
@@ -201,9 +202,77 @@ final class AppState {
     /// startAccessingSecurityScopedResource is balanced with a stop.
     private var folderAccessActive: Bool = false
 
+    /// True while the library is the app-owned Documents/Scripts folder
+    /// (see `AppScriptsFolder`) rather than a folder the user picked. That
+    /// folder needs no security scope, and its container path can change
+    /// across installs, so launch recomputes it instead of resolving a
+    /// bookmark.
+    private static let usesAppScriptsFolderKey = "pref.usesAppScriptsFolder"
+    private(set) var usesAppScriptsFolder: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.usesAppScriptsFolderKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.usesAppScriptsFolderKey) }
+    }
+
+    /// Adopt the app-owned scripts folder as the library. Used when the
+    /// user pastes or types a script before picking a folder. Same end
+    /// state as `adoptFolder`: watcher running, route at the library.
+    /// The user can still switch to iCloud Drive or any folder later via
+    /// Change Folder.
+    func adoptAppScriptsFolder() throws {
+        let url = try AppScriptsFolder.ensure()
+        stopWatcher()
+        // Keep a saved folder's bookmark. The paste / start-typing buttons
+        // also show on the picker when the saved folder is only TEMPORARILY
+        // unreachable (iCloud not ready at launch); making the app folder
+        // permanent there would silently drop the user's real library. So
+        // the app folder becomes the remembered library only when no folder
+        // was ever saved; otherwise it is used for this session and the
+        // saved folder is retried at the next launch. Picking a folder later
+        // replaces both.
+        if !BookmarkStore.hasBookmark {
+            usesAppScriptsFolder = true
+        }
+        folderURL = url
+        folderIsAccessible = true
+        watcher.start(scope: url)
+        route = .library
+    }
+
+    /// The folder new scripts go into. Adopts the app-owned folder when
+    /// no folder is connected yet.
+    func folderForNewScript() throws -> URL {
+        if watcher.isRunning, let scope = watcher.scopeURL {
+            return scope
+        }
+        try adoptAppScriptsFolder()
+        return AppScriptsFolder.url
+    }
+
+    /// Paste flow (Library and first-run screen): clean the clipboard
+    /// text, save it as a `.md` file in the library folder, and open it in
+    /// the prompter, like a script created from a template.
+    func createScript(fromPasted raw: String) throws {
+        guard !PastedScript.normalize(raw).isEmpty else {
+            throw PastedScript.Failure.emptyClipboard
+        }
+        let folder = try folderForNewScript()
+        let url = try PastedScript.write(raw, to: folder)
+        watcher.refresh()
+        open(ScriptFile.newlyCreated(at: url))
+    }
+
     /// Called from the document picker delegate when the user selects a folder.
     /// Saves a security-scoped bookmark and spins up the watcher.
     func adoptFolder(_ url: URL) {
+        // Picking the app's own Scripts folder in Files: it has no
+        // security scope to open, so take the app-folder path.
+        if AppScriptsFolder.contains(url) {
+            do { try adoptAppScriptsFolder() } catch {
+                userFacingError = "Could not open the folder: \(error.localizedDescription)"
+            }
+            return
+        }
+
         // Release any prior scope before opening a new one.
         stopWatcher()
 
@@ -216,6 +285,7 @@ final class AppState {
 
         do {
             try BookmarkStore.save(url)
+            usesAppScriptsFolder = false
             folderURL = url
             folderIsAccessible = true
             watcher.start(scope: url)
@@ -235,6 +305,17 @@ final class AppState {
         let onboardingDone = Prefs.onboardingCompleted
         if !onboardingDone {
             route = .onboarding
+            return
+        }
+
+        if usesAppScriptsFolder {
+            do {
+                try adoptAppScriptsFolder()
+            } catch {
+                userFacingError = error.localizedDescription
+                usesAppScriptsFolder = false
+                route = .picker
+            }
             return
         }
 

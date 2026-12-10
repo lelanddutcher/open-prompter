@@ -18,8 +18,30 @@ import Foundation
 import Observation
 
 #if canImport(UIKit)
+#if canImport(UIKit)
 import UIKit
 #endif
+#endif
+
+/// Port-class strings. iOS reads them from `AVAudioSession.Port`; macOS has
+/// no audio session, so it carries the same raw values as literals.
+enum AudioPortType {
+    #if os(iOS)
+    static let builtInMic = AVAudioSession.Port.builtInMic.rawValue
+    static let bluetoothHFP = AVAudioSession.Port.bluetoothHFP.rawValue
+    static let bluetoothA2DP = AVAudioSession.Port.bluetoothA2DP.rawValue
+    static let bluetoothLE = AVAudioSession.Port.bluetoothLE.rawValue
+    static let usbAudio = AVAudioSession.Port.usbAudio.rawValue
+    static let headsetMic = AVAudioSession.Port.headsetMic.rawValue
+    #else
+    static let builtInMic = "MicrophoneBuiltIn"
+    static let bluetoothHFP = "BluetoothHFP"
+    static let bluetoothA2DP = "BluetoothA2DPOutput"
+    static let bluetoothLE = "BluetoothLE"
+    static let usbAudio = "USBAudio"
+    static let headsetMic = "MicrophoneWired"
+    #endif
+}
 
 @Observable
 @MainActor
@@ -33,7 +55,7 @@ final class AudioRouteMonitor {
     /// Stable port-class identifier ("BuiltInMic", "BluetoothHFP",
     /// "BluetoothA2DP", "USBAudio", etc.). Used for the picker's "device
     /// class" label so we can prefix bluetooth / USB sources distinctly.
-    private(set) var currentRoutePortType: String = AVAudioSession.Port.builtInMic.rawValue
+    private(set) var currentRoutePortType: String = AudioPortType.builtInMic
 
     /// All currently-available input ports. Refreshed on every route change
     /// so the picker reflects what the user can actually pick right now.
@@ -45,6 +67,17 @@ final class AudioRouteMonitor {
     /// disconnected case by surfacing it in italic.
     var preferredInputUID: String? {
         Prefs.recordingMicSource
+    }
+
+    /// The inputs the picker lists below its fixed "auto" and "built-in"
+    /// rows. The built-in mic is dropped because the fixed "built-in" row
+    /// already selects it; listing it twice read as two different mics.
+    var selectableInputs: [AudioInputDescriptor] {
+        Self.selectableInputs(from: availableInputs)
+    }
+
+    nonisolated static func selectableInputs(from inputs: [AudioInputDescriptor]) -> [AudioInputDescriptor] {
+        inputs.filter { $0.portType != AudioPortType.builtInMic }
     }
 
     /// Lightweight wrapper around an `AVAudioSessionPortDescription` — the
@@ -61,13 +94,13 @@ final class AudioRouteMonitor {
             // the class so the user can tell "AirPods Pro (Bluetooth)" vs
             // "VideoMic NTG (USB)" vs the built-in mic.
             switch portType {
-            case AVAudioSession.Port.builtInMic.rawValue:    return "built-in microphone"
-            case AVAudioSession.Port.bluetoothHFP.rawValue,
-                 AVAudioSession.Port.bluetoothA2DP.rawValue,
-                 AVAudioSession.Port.bluetoothLE.rawValue:
+            case AudioPortType.builtInMic:    return "built-in microphone"
+            case AudioPortType.bluetoothHFP,
+                 AudioPortType.bluetoothA2DP,
+                 AudioPortType.bluetoothLE:
                 return "bluetooth — \(portName.lowercased())"
-            case AVAudioSession.Port.usbAudio.rawValue:      return "usb — \(portName.lowercased())"
-            case AVAudioSession.Port.headsetMic.rawValue:    return "headset — \(portName.lowercased())"
+            case AudioPortType.usbAudio:      return "usb — \(portName.lowercased())"
+            case AudioPortType.headsetMic:    return "headset — \(portName.lowercased())"
             default:                                          return portName.lowercased()
             }
         }
@@ -81,6 +114,11 @@ final class AudioRouteMonitor {
     @ObservationIgnored
     private nonisolated(unsafe) var observerToken: NSObjectProtocol?
 
+    /// iOS 26+ `availableInputsChangeNotification` observer. Same lifetime
+    /// rules as `observerToken`.
+    @ObservationIgnored
+    private nonisolated(unsafe) var inputsObserverToken: NSObjectProtocol?
+
     init() {}
 
     /// Start observing route changes. Idempotent — calling twice is a no-op.
@@ -90,8 +128,15 @@ final class AudioRouteMonitor {
     func start() {
         if observerToken != nil { return }
         let center = NotificationCenter.default
+        #if os(iOS)
+        let routeChange = AVAudioSession.routeChangeNotification
+        #else
+        // macOS has no audio session. A mic plugging in or out is the
+        // closest equivalent to an iOS route change.
+        let routeChange = AVCaptureDevice.wasConnectedNotification
+        #endif
         observerToken = center.addObserver(
-            forName: AVAudioSession.routeChangeNotification,
+            forName: routeChange,
             object: nil,
             queue: .main
         ) { [weak self] _ in
@@ -100,6 +145,21 @@ final class AudioRouteMonitor {
                 self?.refresh()
             }
         }
+        #if os(iOS)
+        // A headset can become available without changing the current route
+        // (for example AirPods connect while the built-in mic is pinned).
+        if #available(iOS 26.0, *) {
+            inputsObserverToken = center.addObserver(
+                forName: AVAudioSession.availableInputsChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refresh()
+                }
+            }
+        }
+        #endif
         // Seed the current state immediately so SwiftUI doesn't show a
         // stale "Built-in microphone" until the first route change.
         refresh()
@@ -111,12 +171,17 @@ final class AudioRouteMonitor {
             NotificationCenter.default.removeObserver(token)
             observerToken = nil
         }
+        if let token = inputsObserverToken {
+            NotificationCenter.default.removeObserver(token)
+            inputsObserverToken = nil
+        }
     }
 
     /// Re-read the audio session's current route + available inputs. Pure
     /// — no side effects beyond the @Observable property writes — so the
     /// notification handler can call this freely.
     func refresh() {
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         let route = session.currentRoute
         if let input = route.inputs.first {
@@ -124,7 +189,7 @@ final class AudioRouteMonitor {
             currentRoutePortType = input.portType.rawValue
         } else {
             currentRouteName = "Built-in microphone"
-            currentRoutePortType = AVAudioSession.Port.builtInMic.rawValue
+            currentRoutePortType = AudioPortType.builtInMic
         }
         let inputs = session.availableInputs ?? []
         availableInputs = inputs.map {
@@ -134,6 +199,21 @@ final class AudioRouteMonitor {
                 portType: $0.portType.rawValue
             )
         }
+        #else
+        // macOS: inputs are capture devices. The system default is the
+        // "current route", which is what `CameraStore` attaches for "auto".
+        let mics = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.microphone],
+            mediaType: .audio,
+            position: .unspecified
+        ).devices
+        let current = AVCaptureDevice.default(for: .audio)
+        currentRouteName = current?.localizedName ?? "Built-in microphone"
+        currentRoutePortType = AudioPortType.builtInMic
+        availableInputs = mics.map {
+            AudioInputDescriptor(id: $0.uniqueID, portName: $0.localizedName, portType: "")
+        }
+        #endif
     }
 
     // Teardown on dealloc — mirrors `KeyboardConnectionMonitor.deinit`
@@ -143,9 +223,9 @@ final class AudioRouteMonitor {
     // safe here — the closure already weakens self, so any leftover
     // notification just no-ops.
     deinit {
-        let token = observerToken
+        let tokens = [observerToken, inputsObserverToken].compactMap { $0 }
         Task { @MainActor in
-            if let token { NotificationCenter.default.removeObserver(token) }
+            for token in tokens { NotificationCenter.default.removeObserver(token) }
         }
     }
 }

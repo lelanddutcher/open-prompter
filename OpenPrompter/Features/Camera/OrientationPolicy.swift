@@ -89,7 +89,9 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// Sensor-orientation-aware rotation policy.
 enum OrientationPolicy {
@@ -215,6 +217,10 @@ enum OrientationPolicy {
     /// way for the review prompt (`ReviewPromptController.activeWindowScene()`).
     @MainActor
     static func currentPhysicalHold() -> PhysicalHold {
+        #if os(macOS)
+        // A Mac camera is fixed upright and the window never rotates.
+        return .portrait
+        #else
         let scene = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
@@ -223,6 +229,7 @@ enum OrientationPolicy {
         case .landscapeRight: return .landscapeRight
         default:              return .portrait   // portrait + upside-down + unknown
         }
+        #endif
     }
 
     /// !!! PENDING ON-DEVICE CONFIRMATION (V3 Design 06 / GitHub #2 + #7) !!!

@@ -234,7 +234,7 @@ struct PipTile: View {
 
             // Tile border — hidden when promoted.
             if !promoted {
-                if #available(iOS 26.0, *) {
+                if #available(iOS 26.0, macOS 26.0, *) {
                     // Liquid Glass rim — a light-to-dark edge highlight reads as
                     // a glass bezel around the (opaque) camera preview.
                     RoundedRectangle(cornerRadius: 14, style: .continuous)

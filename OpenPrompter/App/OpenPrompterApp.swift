@@ -17,6 +17,10 @@ struct OpenPrompterApp: App {
     // storage is mirrored to iCloud KVS by UbiquitousPrefsMirror.
     @AppStorage(PrefKey.appearance.rawValue) private var appearanceRaw: String =
         Prefs.Appearance.dark.rawValue
+    #if os(macOS)
+    @AppStorage(PrefKey.macFloatWindow.rawValue) private var macFloatWindow = false
+    @AppStorage(PrefKey.macHideFromCapture.rawValue) private var macHideFromCapture = true
+    #endif
 
     private let modelContainer: ModelContainer = {
         let schema = Schema([RecentScript.self])
@@ -56,7 +60,21 @@ struct OpenPrompterApp: App {
             RootView()
                 .environment(appState)
                 .preferredColorScheme(preferredScheme)
-                .onAppear { UbiquitousPrefsMirror.start() }
+                .onAppear {
+                    UbiquitousPrefsMirror.start()
+                    if UserDefaults.standard.bool(forKey: PrefKey.deviceRemoteHostEnabled.rawValue) {
+                        DeviceRemoteHost.shared.start()
+                    }
+                }
+                #if os(macOS)
+                // Floor keeps the reading area above the bottom controls;
+                // the ideal size is what a new window opens at.
+                .frame(minWidth: 420, idealWidth: 760, minHeight: 560, idealHeight: 980)
+                .background(MacWindowBehavior(
+                    floats: macFloatWindow,
+                    hiddenFromCapture: macHideFromCapture
+                ))
+                #endif
                 // 2.0.1: prime Camera + Microphone + Speech Recognition at
                 // launch. `.task` runs once when the scene mounts, on the
                 // main actor — exactly what `PermissionPrimer` expects.
@@ -71,11 +89,38 @@ struct OpenPrompterApp: App {
                 // never auto-mounts a black PiP tile. `bootstrapCameraIfNeeded`
                 // guards on `style != .off` internally.
                 .task {
+                    #if DEBUG
+                    // UI tests launch with `-skipPermissionPrimer` so the
+                    // system camera / mic / speech prompts never cover the
+                    // screen they drive.
+                    if ProcessInfo.processInfo.arguments.contains("-skipPermissionPrimer") { return }
+                    #endif
                     await PermissionPrimer.requestAllIfNeeded()
                     await PermissionPrimer.bootstrapCameraIfNeeded(appState.cameraStore)
                 }
         }
         .modelContainer(modelContainer)
+        #if os(macOS)
+        // A prompter reads top to bottom, so open tall rather than at the
+        // default landscape size, where the controls covered the script.
+        .defaultSize(width: 760, height: 980)
+        #endif
+        .commands { PrompterCommands() }
+        #if os(macOS)
+        .commands { MacWindowCommands() }
+        #endif
+
+        #if os(macOS)
+        // Remote control for an iPhone or iPad prompter. Its own window so
+        // it can sit beside the script or on another display.
+        Window("Remote Control", id: DeviceRemoteWindow.id) {
+            NavigationStack { DeviceRemoteControlView() }
+                .environment(appState)
+                .preferredColorScheme(preferredScheme)
+                .frame(minWidth: 380, idealWidth: 420, minHeight: 520, idealHeight: 640)
+        }
+        .defaultSize(width: 420, height: 640)
+        #endif
     }
 
     /// Nil means "follow the system", which lets iOS pick light/dark.

@@ -3,6 +3,9 @@ options:
   bundleIdPrefix: app.openprompter
   deploymentTarget:
     iOS: "17.0"
+    # macOS 14 is the floor for the Observation framework (`@Observable`),
+    # matching iOS 17 on the phone side.
+    macOS: "14.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
   xcodeVersion: "16.0"
@@ -16,8 +19,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "3.2"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "3.5"
+    CURRENT_PROJECT_VERSION: "5"
     DEVELOPMENT_TEAM: PKUE74YS72
     CODE_SIGN_STYLE: Automatic
     ENABLE_PREVIEWS: YES
@@ -34,11 +37,15 @@ packages:
 targets:
   OpenPrompter:
     type: application
-    platform: iOS
+    # One target, one App Store listing (universal purchase). macOS is a
+    # native destination of this same target, not a separate app and not
+    # Catalyst. Mac-only code sits behind `#if os(macOS)`.
+    supportedDestinations: [iOS, macOS]
     sources:
       - path: OpenPrompter
         excludes:
           - OpenPrompter.entitlements
+          - OpenPrompter-macOS.entitlements
           - Resources/Info.plist
           - Resources/PrivacyInfo.xcprivacy
       # Icon Composer app icon (Liquid Glass, iOS 26/27). `type: file` keeps
@@ -100,6 +107,12 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # Device remote (V4 Design 10): Bonjour + peer-to-peer between the
+        # user's own devices. The prompt appears only when the user turns on
+        # "allow control" or opens "control another device".
+        NSLocalNetworkUsageDescription: "Open Prompter finds your other devices nearby so one can control the prompter on the other. Nothing leaves your devices."
+        NSBonjourServices:
+          - _openprompter._tcp
         NSDocumentsFolderUsageDescription: "Open Prompter reads the markdown files in the folder you pick so they can appear as teleprompter scripts."
         NSCameraUsageDescription: "Open Prompter shows your camera in a small tile or behind the script while you read. Camera footage is never recorded unless you press record."
         # Cross-feature mic copy — V2 Design 01 §"Microphone — cross-feature
@@ -124,6 +137,8 @@ targets:
         # `Activity.request(...)` for the Dynamic Island indicator.
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
+        # Required by the Mac App Store; iOS ignores it.
+        LSApplicationCategoryType: public.app-category.video
         UIAppFonts:
           - AtkinsonHyperlegible-Regular.ttf
           - AtkinsonHyperlegible-Bold.ttf
@@ -147,6 +162,8 @@ targets:
         # on Apple Silicon Macs as a "Designed for iPad" app.
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: OpenPrompter/OpenPrompter.entitlements
+        # The Mac App Store requires the App Sandbox; iOS rejects its keys.
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": OpenPrompter/OpenPrompter-macOS.entitlements
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
@@ -163,7 +180,9 @@ targets:
         product: Collections
       # Live Activity widget extension. XcodeGen embeds this into the main
       # app bundle when `embed: true` (the default for app-extension types).
+      # ActivityKit is iOS-only, so the Mac build does not embed it.
       - target: OpenPrompterLiveActivity
+        destinationFilters: [iOS]
 
   # Widget Extension target hosting the Live Activity for the recording
   # feature. Shares `PrompterRecordingAttributes.swift` with the main app
@@ -198,7 +217,10 @@ targets:
 
   OpenPrompterTests:
     type: bundle.unit-test
-    platform: iOS
+    # Same destination style as the app target. A single-platform test
+    # bundle hosted by a multi-destination app fails xcodebuild's test-host
+    # lookup ("Could not find test host").
+    supportedDestinations: [iOS]
     sources:
       - path: OpenPrompterTests
     settings:
@@ -213,13 +235,70 @@ targets:
     dependencies:
       - target: OpenPrompter
 
+  # UI smoke tests (XCUITest). iOS-only for the same test-host reason as the
+  # unit tests above. They drive the DEBUG app via launch arguments
+  # (`-skipPermissionPrimer`, `-autoDemo`); see SmokeUITests.swift.
+  OpenPrompterUITests:
+    type: bundle.ui-testing
+    supportedDestinations: [iOS]
+    sources:
+      - path: OpenPrompterUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.openprompter.ios.uitests
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: OpenPrompter
+    dependencies:
+      - target: OpenPrompter
+
+  # Apple Watch companion — MOCK-DATA PROTOTYPE. Standalone target with its
+  # own scheme so it can be clicked through in the Watch simulator. It is
+  # deliberately NOT a dependency or embed of `OpenPrompter`, so the shipping
+  # iOS and Mac builds are unaffected until the watch app is chosen to ship.
+  # Its sources share nothing with the app target; `WatchAction` mirrors the
+  # `RemoteEvent` cases the watch will send.
+  OpenPrompterWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "11.0"
+    sources:
+      - path: OpenPrompterWatch
+        excludes:
+          - Info.plist
+    info:
+      path: OpenPrompterWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Open Prompter
+        CFBundleName: Open Prompter
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: app.openprompter.ios
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.openprompter.ios.watchkitapp
+        TARGETED_DEVICE_FAMILY: "4"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+
 schemes:
   OpenPrompter:
     build:
       targets:
         OpenPrompter: all
         OpenPrompterTests: [test]
+        OpenPrompterUITests: [test]
     test:
       targets:
         - OpenPrompterTests
+        - OpenPrompterUITests
       gatherCoverageData: true
+
+  OpenPrompterWatch:
+    build:
+      targets:
+        OpenPrompterWatch: all
+    run:
+      config: Debug

@@ -76,6 +76,12 @@ struct StrippingRules: Sendable {
     /// stray fragment. Mirrors the role `scaffoldLabel` plays for scaffolding.
     let stageDirectionLine: NSRegularExpression
 
+    /// Highlight instead of hide. The stage-direction patterns stay active,
+    /// so cues still leave the spoken text, but the cleaner keeps them for
+    /// display: a whole-line cue becomes a `ScriptBlock.cue`, an inline cue
+    /// becomes an `InlineRun` with `cue == true`.
+    var highlightStageDirections: Bool = false
+
     static let aggressive: StrippingRules = makeAggressive()
     static let gentle: StrippingRules = makeGentle()
 
@@ -96,6 +102,49 @@ struct StrippingRules: Sendable {
         guard aggressive else { return .gentle }
         return stripStageDirections ? .aggressive : .aggressiveKeepingStageDirections
     }
+
+    /// Resolve from the three-way stage-direction display preference.
+    /// `.hide` and `.show` are the two legacy states. `.highlight` detects
+    /// cues exactly as `.hide` does, then keeps them for cue styling. It
+    /// works with aggressive stripping off too: gentle mode then gains the
+    /// cue patterns, but none of its other cleanup.
+    static func resolved(aggressive: Bool, stageDirections: StageDirectionStyle) -> StrippingRules {
+        switch stageDirections {
+        case .hide: return resolved(aggressive: aggressive, stripStageDirections: true)
+        case .show: return resolved(aggressive: aggressive, stripStageDirections: false)
+        case .highlight: return aggressive ? .aggressiveHighlighting : .gentleHighlighting
+        }
+    }
+
+    static let aggressiveHighlighting: StrippingRules = {
+        var rules = makeAggressive()
+        rules.highlightStageDirections = true
+        return rules
+    }()
+
+    static let gentleHighlighting: StrippingRules = {
+        let aggressive = makeAggressive()
+        let gentle = makeGentle()
+        var rules = StrippingRules(
+            frontmatter: gentle.frontmatter,
+            aiCallout: gentle.aiCallout,
+            footnoteDef: gentle.footnoteDef,
+            footnoteMarker: gentle.footnoteMarker,
+            tableRow: gentle.tableRow,
+            visualDirection: gentle.visualDirection,
+            markerCue: gentle.markerCue,
+            hrSplit: gentle.hrSplit,
+            droppedSectionHeading: gentle.droppedSectionHeading,
+            scaffoldLabel: gentle.scaffoldLabel,
+            stripStageDirections: true,
+            stageDirectionBracket: aggressive.stageDirectionBracket,
+            stageDirectionParen: aggressive.stageDirectionParen,
+            stageDirectionCaps: aggressive.stageDirectionCaps,
+            stageDirectionLine: aggressive.stageDirectionLine
+        )
+        rules.highlightStageDirections = true
+        return rules
+    }()
 
     // MARK: - Constructors
 
@@ -234,7 +283,10 @@ struct StrippingRules: Sendable {
         + "sighs?|smiles?|smiling|whispers?|whispering|shouts?|shouting|"
         + "aside|to camera|to cam|cont'?d|continued|sotto|"
         + "off[-\\s]?screen|v\\.o\\.|o\\.s\\.|voice[-\\s]?over|"
-        + "gestures?|nods?|shrugs?|winks?|points?"
+        + "gestures?|nods?|shrugs?|winks?|points?|"
+        // Eyeline and movement directions: "(look camera left)",
+        // "(turn to cam two)", "(glance down)".
+        + "looks?|turns?|glances?|leans?|steps?|holds?"
 
     /// Cue keywords that are safe to strip *inside brackets* even though the
     /// bare word is common in prose — the `[` context disambiguates. Union of
@@ -244,7 +296,8 @@ struct StrippingRules: Sendable {
         cuePhrases
         + "|insert|montage|graphic|chyron|sfx|vfx|vo|v\\.o\\.|o\\.s\\.|super|"
         + "on screen|show|reveal|reveal on|hold on|record|beat|pause|camera|"
-        + "closing shot|open with|hand pop|subject flash|establishing"
+        + "closing shot|open with|hand pop|subject flash|establishing|"
+        + "look|looks|turn|glance|lean|smile|slow down|speed up"
 
     private static func makeStageDirectionBracket() -> NSRegularExpression {
         // A bracketed cue is a `[...]` whose contents begin with a cue
@@ -379,4 +432,15 @@ extension NSRegularExpression {
         let range = NSRange(input.startIndex..., in: input)
         return firstMatch(in: input, options: [], range: range) != nil
     }
+}
+
+/// How stage directions and camera cues appear in the prompter.
+enum StageDirectionStyle: String, CaseIterable, Sendable {
+    /// Removed from the reading flow.
+    case hide
+    /// Left in the reading flow as ordinary text.
+    case show
+    /// Shown in cue styling (amber italic, set apart from the spoken lines)
+    /// and left out of voice tracking.
+    case highlight
 }

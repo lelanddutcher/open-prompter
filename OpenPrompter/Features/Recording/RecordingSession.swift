@@ -54,9 +54,11 @@ import Foundation
 import Observation
 import os
 import Photos
+#if canImport(UIKit)
 import UIKit
+#endif
 
-#if canImport(ActivityKit)
+#if os(iOS) // ActivityKit: Live Activities are iOS-only
 import ActivityKit
 #endif
 
@@ -66,6 +68,7 @@ enum RecordingSessionError: LocalizedError, Equatable {
     case microphoneDenied
     case writerSetupFailed(String)
     case finalizeFailed(String)
+    case stoppedMidTake(String)
     case photosDenied
     case photosWriteFailed(String)
 
@@ -75,9 +78,22 @@ enum RecordingSessionError: LocalizedError, Equatable {
         case .microphoneDenied:          return "Microphone is off — open Settings to enable."
         case .writerSetupFailed(let m):  return "Couldn't start recording: \(m)"
         case .finalizeFailed(let m):     return "Couldn't finish recording: \(m)"
+        case .stoppedMidTake(let m):     return "Recording stopped: \(m)"
         case .photosDenied:              return "Photos access is off — open Settings to enable."
         case .photosWriteFailed(let m):  return "Couldn't save to Photos: \(m)"
         }
+    }
+
+    /// "The operation could not be completed (-11800 / -16364)". The bare
+    /// AVFoundation text names no cause; the codes make a user's screenshot
+    /// or bug report diagnosable.
+    static func describe(_ error: Error?) -> String {
+        guard let error = error as NSError? else { return "the video writer failed." }
+        var codes = ["\(error.code)"]
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            codes.append("\(underlying.code)")
+        }
+        return "\(error.localizedDescription) (\(codes.joined(separator: " / ")))"
     }
 }
 
@@ -224,6 +240,43 @@ final class RecordingSession {
         /// non-warmup buffer (frame N+1) instead of frame 1, so the file's
         /// timeline begins at the first frame the user actually sees.
         var videoFramesReceived: Int = 0
+        /// Health counters for the take in flight. Reset when the writer is
+        /// built. Read by the DEBUG soak test (`RecordingSoak`) and cheap
+        /// enough to keep in release: one increment per sample buffer.
+        var counters = RecordingHealthCounters()
+        /// Time of the last marker committed this take. Marker samples must
+        /// be strictly increasing — see `strictlyIncreasingMarkerTime`.
+        var lastMarkerTime: CMTime?
+    }
+
+    /// Per-take sample accounting. A frame the camera delivered but the
+    /// writer was not ready for is LOST — it never reaches the file.
+    struct RecordingHealthCounters: Sendable, Equatable {
+        var videoAppended = 0
+        var videoNotReady = 0
+        var audioAppended = 0
+        var audioNotReady = 0
+        var captureDropped = 0
+        var markersWritten = 0
+        /// Outcome of the last `finishWriting` (status raw value, error text,
+        /// committed marker count). Survives the writer being cleared so a
+        /// diagnostic read after stop still sees why a take was lost.
+        var finalizeStatus = -1
+        var finalizeError: String?
+        var markersCommitted = 0
+    }
+
+    /// Snapshot of the take's health, for diagnostics.
+    nonisolated func healthSnapshot() -> (counters: RecordingHealthCounters, writerStatus: Int, writerError: String?) {
+        writerStateLock.withLock { state in
+            (state.counters, state.writer?.status.rawValue ?? -1, state.writer?.error?.localizedDescription)
+        }
+    }
+
+    nonisolated fileprivate func noteCaptureDrop() {
+        writerStateLock.withLock { state in
+            if state.writer != nil { state.counters.captureDropped += 1 }
+        }
     }
 
     /// Lock guarding all writer-pipeline properties. Held briefly — copy
@@ -273,9 +326,22 @@ final class RecordingSession {
     /// the warmup is overkill on a future iOS / device.
     fileprivate static let warmupVideoFrames: Int = 3
 
+    /// Whether the capture writer carries the in-file marker tracks (timed
+    /// metadata + QuickTime chapter text). OFF: on iPhone 17 Pro Max with
+    /// iOS 27.3, ANY marker samples in the capture `AVAssetWriter` (live or
+    /// batched at finalize, text or metadata) make `finishWriting` fail with
+    /// -11800 / -17771 and the whole take is lost. Device bisect 2026-12-09:
+    /// no marker tracks → saved; chapter-only, metadata-only and live
+    /// metadata → failed, every run. The simulator accepts all of them, which
+    /// fits an iOS 27.x on-device change (GitHub #17, 3.1.2 reviews).
+    /// Markers still reach editors through the post-finalize XMP injection
+    /// (`XMPMarkerWriter`), which rewrites only `moov` of a finished file and
+    /// cannot lose the take. Re-enable only after a device soak passes.
+    nonisolated static let writesInFileMarkerTracks = false
+
     /// Live Activity handle for the in-flight recording, if any. Held
     /// strongly through the recording phase; ended on stop or failure.
-    #if canImport(ActivityKit)
+    #if os(iOS) // ActivityKit: Live Activities are iOS-only
     @available(iOS 16.2, *)
     private var liveActivityRef: LiveActivityHandle? {
         get { _liveActivityRef as? LiveActivityHandle }
@@ -638,11 +704,13 @@ final class RecordingSession {
         // level mutations are exempt from begin/commit brackets — they
         // don't reshape the connection graph, so they don't reset the
         // dynamic aspect. Safe to do here.
+        #if os(iOS)
         if let connection = videoOut.connection(with: .video) {
             if connection.isVideoStabilizationSupported {
                 connection.preferredVideoStabilizationMode = stabilization.avMode
             }
         }
+        #endif
 
         // Audio path: install the persistent audio router IF not already
         // installed. Voice tracking needs audio whether or not a recording
@@ -699,6 +767,12 @@ final class RecordingSession {
 
         let quality = RecordingQuality(rawValue: Prefs.recordingQuality) ?? .default
         let framerate = RecordingFramerate(rawValue: Prefs.recordingFramerate) ?? .default
+        // GitHub #6: optional resolution cap, applied by the encoder. The
+        // source dims above stay the input to `bufferShape` / orientation.
+        let resolution = RecordingResolution(
+            rawValue: UserDefaults.standard.string(forKey: PrefKey.recordingResolution.rawValue) ?? ""
+        ) ?? .default
+        let output = resolution.outputDimensions(width: writerWidth, height: writerHeight)
 
         // Fixed per-tier bitrate, framerate-aware (60 fps gets a 50% bonus).
         // We don't scale by pixel count — HEVC compresses very efficiently
@@ -723,10 +797,10 @@ final class RecordingSession {
         // Video input — HEVC at the chosen bitrate, ITU-R 709 color (no HDR
         // for selfie content). The expected source framerate hint helps the
         // encoder budget bits per frame correctly when we lock to fps.
-        let videoSettings: [String: Any] = [
+        var videoSettings: [String: Any] = [
             AVVideoCodecKey: quality.codec,
-            AVVideoWidthKey: writerWidth,
-            AVVideoHeightKey: writerHeight,
+            AVVideoWidthKey: output.width,
+            AVVideoHeightKey: output.height,
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: bitrate,
                 AVVideoExpectedSourceFrameRateKey: framerate.fps,
@@ -756,12 +830,16 @@ final class RecordingSession {
             .first { $0.device.hasMediaType(.video) })?.device {
             let af = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
             activeDims = (Int(af.width), Int(af.height))
+            #if os(iOS)
             if #available(iOS 26.0, *) {
                 let dyn = device.dynamicDimensions
                 dynamicDims = (Int(dyn.width), Int(dyn.height))
             } else {
                 dynamicDims = (0, 0)
             }
+            #else
+            dynamicDims = (0, 0)
+            #endif
         } else {
             activeDims = (0, 0)
             dynamicDims = (0, 0)
@@ -775,10 +853,14 @@ final class RecordingSession {
             "first frame received: \(writerWidth, privacy: .public)x\(writerHeight, privacy: .public) from CMSampleBuffer (vs activeFormat: \(activeDims.0, privacy: .public)x\(activeDims.1, privacy: .public), vs dynamicDimensions: \(dynamicDims.0, privacy: .public)x\(dynamicDims.1, privacy: .public))"
         )
         recLog.info(
-            "writer setup quality=\(quality.rawValue, privacy: .public) fps=\(framerate.fps, privacy: .public) bitrate=\(bitrate, privacy: .public) dims=\(writerWidth)x\(writerHeight)"
+            "writer setup quality=\(quality.rawValue, privacy: .public) fps=\(framerate.fps, privacy: .public) bitrate=\(bitrate, privacy: .public) dims=\(writerWidth)x\(writerHeight) out=\(output.width)x\(output.height)"
         )
         #endif
 
+        if output.width != writerWidth || output.height != writerHeight {
+            // Same aspect ratio, smaller frame: scale the whole image.
+            videoSettings[AVVideoScalingModeKey] = AVVideoScalingModeResizeAspect
+        }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = true
         // QA REVIEWER FOCUS: the writer transform now depends on BOTH the
@@ -872,7 +954,7 @@ final class RecordingSession {
         // labels a chapter — so a marker reads as a titled point.
         var metadataInput: AVAssetWriterInput?
         var metadataAdaptor: AVAssetWriterInputMetadataAdaptor?
-        if Prefs.recordingMarkerMetadataTrack {
+        if Self.writesInFileMarkerTracks, Prefs.recordingMarkerMetadataTrack {
             let spec: [String: Any] = [
                 kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier as String:
                     AVMetadataIdentifier.quickTimeUserDataFullName.rawValue,
@@ -892,7 +974,14 @@ final class RecordingSession {
                     outputSettings: nil,
                     sourceFormatHint: formatDescription
                 )
-                input.expectsMediaDataInRealTime = true
+                // Batch-written at `finishWriting`, like the chapter track —
+                // NOT appended live. On iPhone 17 Pro Max / iOS 27.3 the
+                // SECOND live marker sample flipped the writer to `.failed`
+                // (-11800 / -17771) every take (soak runs B and C,
+                // 2026-12-09): the "recording stops after a minute or two"
+                // reports. Nothing is appended during the take, so the real-time
+                // flag is off.
+                input.expectsMediaDataInRealTime = false
                 if writer.canAdd(input) {
                     writer.add(input)
                     // Associate the metadata track with the video track so a
@@ -928,7 +1017,7 @@ final class RecordingSession {
         // track is simply omitted — no crash, no effect on video/audio/markers.
         var chapterInput: AVAssetWriterInput?
         var chapterTextFormat: CMFormatDescription?
-        if Prefs.recordingMarkerChapterTrack,
+        if Self.writesInFileMarkerTracks, Prefs.recordingMarkerChapterTrack,
            let textFormat = ChapterTextTrack.makeTextFormatDescription() {
             let input = AVAssetWriterInput(
                 mediaType: .text,
@@ -1047,6 +1136,7 @@ final class RecordingSession {
             video: AVAssetWriterInput?,
             audio: AVAssetWriterInput?,
             metadata: AVAssetWriterInput?,
+            metadataAdaptor: AVAssetWriterInputMetadataAdaptor?,
             chapter: AVAssetWriterInput?,
             chapterTextFormat: CMFormatDescription?,
             markers: [RecordingMarker],
@@ -1054,7 +1144,7 @@ final class RecordingSession {
             lastPTS: CMTime?
         ) in
             (state.writer, state.videoInput, state.audioInput,
-             state.metadataInput, state.chapterInput, state.chapterTextFormat,
+             state.metadataInput, state.metadataAdaptor, state.chapterInput, state.chapterTextFormat,
              state.committedMarkers, state.sessionStartTime, state.lastVideoPTS)
         }
         let writerRef = snapshot.writer
@@ -1131,6 +1221,32 @@ final class RecordingSession {
                 // EVERY added input must be finished before `finishWriting`,
                 // or it waits forever on the unfinished input. `nil` means the
                 // input was never added (its pref is off) — nothing to finish.
+                // Timed-metadata track: one titled point per marker, written
+                // in one batch now that every marker time is known.
+                if let adaptor = snapshot.metadataAdaptor,
+                   let input = snapshot.metadata {
+                    for entry in metadataMarkerRanges(snapshot.markers) {
+                        var waited = 0
+                        while !input.isReadyForMoreMediaData
+                            && writer.status == .writing
+                            && waited < 200 {
+                            usleep(500)
+                            waited += 1
+                        }
+                        guard writer.status == .writing,
+                              input.isReadyForMoreMediaData else { break }
+                        let item = AVMutableMetadataItem()
+                        item.identifier = .quickTimeUserDataFullName
+                        item.dataType = kCMMetadataBaseDataType_UTF8 as String
+                        item.value = markerMetadataLabel(title: entry.title) as NSString
+                        if adaptor.append(AVTimedMetadataGroup(items: [item], timeRange: entry.range)) {
+                            self.writerStateLock.withLock { $0.counters.markersWritten += 1 }
+                        } else {
+                            break
+                        }
+                    }
+                }
+
                 snapshot.metadata?.markAsFinished()
                 snapshot.chapter?.markAsFinished()
                 snapshot.video?.markAsFinished()
@@ -1149,6 +1265,11 @@ final class RecordingSession {
             }
         }
 
+        writerStateLock.withLock { st in
+            st.counters.finalizeStatus = writerRef?.status.rawValue ?? -1
+            st.counters.finalizeError = writerRef?.error.map { RecordingSessionError.describe($0) }
+            st.counters.markersCommitted = snapshot.markers.count
+        }
         if let err = writerRef?.error {
             state.surfaceError(
                 RecordingSessionError.finalizeFailed(err.localizedDescription).localizedDescription ?? ""
@@ -1296,6 +1417,8 @@ final class RecordingSession {
                 state.committedMarkers = []
                 state.pendingWriterURL = nil
                 state.videoFramesReceived = 1         // count this triggering frame
+                state.counters = RecordingHealthCounters()
+                state.lastMarkerTime = nil
             }
             // Drop this triggering buffer — it's the first warmup frame.
             return
@@ -1307,14 +1430,14 @@ final class RecordingSession {
         // Hard guard against a writer that has flipped into a non-writing
         // state — surface the error to the user and stop further appends.
         if writer.status == .failed {
-            let msg = writer.error?.localizedDescription ?? "Writer failed mid-recording."
+            let msg = RecordingSessionError.describe(writer.error)
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 // Only surface the error once — if the phase already moved
                 // off recording we don't want to clobber the user's flow.
                 if case .recording = self.state.phase {
                     self.state.surfaceError(
-                        RecordingSessionError.writerSetupFailed(msg).localizedDescription ?? ""
+                        RecordingSessionError.stoppedMidTake(msg).localizedDescription ?? ""
                     )
                 }
             }
@@ -1351,16 +1474,12 @@ final class RecordingSession {
                     $0.sessionStartTime = pts
                     $0.lastVideoPTS = pts
                 }
-                if let input = snapshot.videoInput, input.isReadyForMoreMediaData {
-                    input.append(sampleBuffer)
-                }
+                appendVideo(sampleBuffer, to: snapshot.videoInput)
                 drainPendingMarkers()
             case .append:
                 let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
                 writerStateLock.withLock { $0.lastVideoPTS = pts }
-                if let input = snapshot.videoInput, input.isReadyForMoreMediaData {
-                    input.append(sampleBuffer)
-                }
+                appendVideo(sampleBuffer, to: snapshot.videoInput)
                 drainPendingMarkers()
             }
         } else if output is AVCaptureAudioDataOutput {
@@ -1368,9 +1487,23 @@ final class RecordingSession {
             // then there's no `startSession(atSourceTime:)` anchor for the
             // writer to align audio buffers against.
             guard snapshot.hasStartedSession else { return }
-            if let input = snapshot.audioInput, input.isReadyForMoreMediaData {
-                input.append(sampleBuffer)
+            guard let input = snapshot.audioInput else { return }
+            if input.isReadyForMoreMediaData, input.append(sampleBuffer) {
+                writerStateLock.withLock { $0.counters.audioAppended += 1 }
+            } else {
+                writerStateLock.withLock { $0.counters.audioNotReady += 1 }
             }
+        }
+    }
+
+    /// Append one video frame and count the outcome. A frame refused because
+    /// the input is not ready is lost from the file, so it is counted.
+    nonisolated private func appendVideo(_ sampleBuffer: CMSampleBuffer, to input: AVAssetWriterInput?) {
+        guard let input else { return }
+        if input.isReadyForMoreMediaData, input.append(sampleBuffer) {
+            writerStateLock.withLock { $0.counters.videoAppended += 1 }
+        } else {
+            writerStateLock.withLock { $0.counters.videoNotReady += 1 }
         }
     }
 
@@ -1404,11 +1537,12 @@ final class RecordingSession {
             markers: [RecordingMarker],
             sessionStart: CMTime?,
             lastPTS: CMTime?,
-            writer: AVAssetWriter?
+            writer: AVAssetWriter?,
+            lastMarkerTime: CMTime?
         )
         let drained: DrainSnapshot = writerStateLock.withLock { state -> DrainSnapshot in
             guard !state.pendingMarkers.isEmpty else {
-                return (nil, nil, [], nil, nil, nil)
+                return (nil, nil, [], nil, nil, nil, nil)
             }
             let pending = state.pendingMarkers
             state.pendingMarkers.removeAll(keepingCapacity: true)
@@ -1418,7 +1552,8 @@ final class RecordingSession {
                 pending,
                 state.sessionStartTime,
                 state.lastVideoPTS,
-                state.writer
+                state.writer,
+                state.lastMarkerTime
             )
         }
 
@@ -1432,43 +1567,36 @@ final class RecordingSession {
         }
 
         var committedThisPass: [RecordingMarker] = []
+        var previousTime = drained.lastMarkerTime
         for marker in drained.markers {
             // A marker queued during warmup (before the first frame) carries
             // `CMTime.invalid`; anchor it to the session start now that we
             // have one. Everything else clamps into the valid window.
             let rawTime = marker.time.isValid ? marker.time : sessionStart
-            let clamped = clampMarkerTime(rawTime, lower: sessionStart, upper: lastPTS)
+            var clamped = strictlyIncreasingMarkerTime(
+                clampMarkerTime(rawTime, lower: sessionStart, upper: lastPTS),
+                after: previousTime
+            )
+            #if DEBUG
+            // On-device A/B for #17: reproduce the pre-fix timing.
+            if RecordingSoak.markerNudgeDisabled {
+                clamped = clampMarkerTime(rawTime, lower: sessionStart, upper: lastPTS)
+            }
+            #endif
+            previousTime = clamped
             let committed = RecordingMarker(time: clamped, title: marker.title)
             committedThisPass.append(committed)
 
-            // Timed-metadata track — only if the adaptor exists (pref on), the
-            // writer is still healthy, AND the input can take data. The
-            // QuickTime chapter track is built separately at finalize from
-            // `committedMarkers`, so a marker is still recorded even when the
-            // metadata-track pref is off. Gating on `writer.status == .writing`
-            // stops us from appending into a writer that already failed (which
-            // would compound the failure), and `markerMetadataLabel` guarantees
-            // a NON-EMPTY value — an empty boxed-UTF-8 sample flips the writer
-            // to `.failed` (the manual-mark hang; see `markerMetadataLabel`).
-            if let adaptor = drained.adaptor,
-               let input = drained.input,
-               drained.writer?.status == .writing,
-               input.isReadyForMoreMediaData {
-                let item = AVMutableMetadataItem()
-                item.identifier = .quickTimeUserDataFullName
-                item.dataType = kCMMetadataBaseDataType_UTF8 as String
-                item.value = markerMetadataLabel(title: committed.title) as NSString
-                let group = AVTimedMetadataGroup(
-                    items: [item],
-                    timeRange: CMTimeRange(start: clamped, duration: .zero)
-                )
-                adaptor.append(group)
-            }
+            // The marker is only COMMITTED here. Committed markers feed the
+            // post-finalize XMP injection (and, if `writesInFileMarkerTracks`
+            // is ever re-enabled, the finalize-time metadata + chapter
+            // tracks). Nothing is appended to the capture writer live.
         }
 
-        // Accumulate for the finalize-time chapter track.
+        // Accumulate for the finalize-time metadata + chapter tracks.
         writerStateLock.withLock { state in
             state.committedMarkers.append(contentsOf: committedThisPass)
+            state.lastMarkerTime = previousTime
         }
     }
 
@@ -1753,12 +1881,14 @@ final class RecordingSession {
         }
 
         // Step 1: iOS 26+ dynamicDimensions when populated.
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             let dyn = device.dynamicDimensions
             if dyn.width > 0 && dyn.height > 0 {
                 return (Int(dyn.width), Int(dyn.height))
             }
         }
+        #endif
 
         let nativeDims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
         let nativeW = Int(nativeDims.width)
@@ -1829,7 +1959,7 @@ final class RecordingSession {
     private func startLiveActivityIfNeeded(phase: RecordingPhase) {
         let pref = RecordingIndicatorPref(rawValue: Prefs.recordingIndicator) ?? .both
         guard pref.showsLiveActivity else { return }
-        #if canImport(ActivityKit)
+        #if os(iOS) // ActivityKit: Live Activities are iOS-only
         if #available(iOS 16.2, *) {
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             // Already running? Just update.
@@ -1855,7 +1985,7 @@ final class RecordingSession {
     }
 
     private func updateLiveActivity(phase: RecordingPhase) {
-        #if canImport(ActivityKit)
+        #if os(iOS) // ActivityKit: Live Activities are iOS-only
         if #available(iOS 16.2, *) {
             guard let handle = liveActivityRef else { return }
             let new = liveActivityState(for: phase)
@@ -1876,6 +2006,7 @@ final class RecordingSession {
     /// and the widget renders it via `Text(date, style: .timer)` so we
     /// don't need per-second `Activity.update` pushes — phase transitions
     /// are the only updates we send.
+    #if os(iOS) // ActivityKit: Live Activities are iOS-only
     private func liveActivityState(for phase: RecordingPhase) -> PrompterRecordingAttributes.PrompterRecordingState {
         switch phase {
         case .countdown(let remaining):
@@ -1901,9 +2032,10 @@ final class RecordingSession {
             )
         }
     }
+    #endif
 
     private func endLiveActivityIfAny() async {
-        #if canImport(ActivityKit)
+        #if os(iOS) // ActivityKit: Live Activities are iOS-only
         if #available(iOS 16.2, *) {
             guard let handle = liveActivityRef else { return }
             let final = PrompterRecordingAttributes.PrompterRecordingState(
@@ -1976,11 +2108,19 @@ fileprivate final class SampleBufferRouter:
         // it directly from this background queue without hopping actors.
         session.appendSampleBuffer(sampleBuffer, from: output)
     }
+
+    nonisolated func captureOutput(
+        _ output: AVCaptureOutput,
+        didDrop sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        session?.noteCaptureDrop()
+    }
 }
 
 // MARK: - Live Activity wrapper
 
-#if canImport(ActivityKit)
+#if os(iOS) // ActivityKit: Live Activities are iOS-only
 @available(iOS 16.2, *)
 private struct LiveActivityHandle {
     let activity: Activity<PrompterRecordingAttributes>
