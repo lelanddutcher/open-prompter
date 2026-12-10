@@ -21,7 +21,7 @@ struct OnboardingView: View {
                     pathLabel: "## hello.md",
                     title: "Open Prompter",
                     body: "A free teleprompter for the markdown files you already have.",
-                    subdued: "No account. No subscription. No paste.",
+                    subdued: "No account. No subscription. Or just paste a script.",
                     isWordmark: true
                 )
 
