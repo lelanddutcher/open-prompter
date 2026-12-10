@@ -21,16 +21,31 @@ struct LiveChip: View {
     var pulse: Bool = false
 
     var body: some View {
+        // A clipped label ("20…") reads as a glitch, so when the whole label
+        // does not fit the chip drops to its status dot alone. VoiceOver
+        // still reads the full label.
+        ViewThatFits(in: .horizontal) {
+            chip(showsLabel: true)
+            chip(showsLabel: false)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
+
+    private func chip(showsLabel: Bool) -> some View {
         HStack(spacing: 6) {
             Circle()
                 .fill(dotColor)
                 .frame(width: 6, height: 6)
                 .shadow(color: dotColor.opacity(0.85), radius: pulse ? 4 : 2)
-            Text(label)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .tracking(0.4)
-                .foregroundStyle(Theme.muted)
-                .lineLimit(1)
+            if showsLabel {
+                Text(label)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .tracking(0.4)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)

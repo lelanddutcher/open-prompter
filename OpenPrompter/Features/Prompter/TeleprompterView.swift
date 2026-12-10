@@ -1368,25 +1368,28 @@ struct TeleprompterView: View {
     /// button "pops out" into the pip toggle + REC in their normal spots.
     @ViewBuilder
     private var bottomChipStrip: some View {
-        ZStack {
-            // Side anchors: edit + sync pinned LEFT, mirror pinned RIGHT.
-            // These stay put in every state so the row has a stable frame and
-            // the mirror never collides with the centered controls.
+        // Three columns, not a ZStack: the side columns take EQUAL shares
+        // of whatever width the centre leaves, so the camera controls stay
+        // centred over the Play|Voice split AND the side chips can never
+        // slide under them. (In a ZStack the sync chip's "12M AGO" ran under
+        // a centred "enable camera" on iPhone 17e width.) The sync chip
+        // yields first by truncating inside its own column.
+        HStack(spacing: 8) {
+            // Edit + sync pinned LEFT.
             HStack(spacing: 8) {
                 editChip
                 syncChip
                     .layoutPriority(-1)
-                Spacer(minLength: 8)
-                mirrorStatusPill
-                    .layoutPriority(-1)
             }
-            // Camera controls CENTERED on the full row — dead over the
-            // Play|Voice split directly below — consistently whether the
-            // camera is off (a single "enable camera" button) or on (the pip
-            // toggle + REC + mid-take Mark cluster). Centering BOTH states was
-            // the dogfood ask: the ON cluster used to be left-anchored, which
-            // left a weird gap on the right.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Camera controls CENTERED on the row whether the camera is off
+            // (a single "enable camera" button) or on (pip toggle + REC +
+            // mid-take Mark cluster) — the dogfood ask.
             centeredCameraControls
+                .fixedSize()
+            // Mirror pinned RIGHT.
+            mirrorStatusPill
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .animation(.easeInOut(duration: 0.18), value: cameraStyle)
