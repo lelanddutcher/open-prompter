@@ -22,6 +22,7 @@ struct ReadingSettingsView: View {
     @State private var stageDirectionStyle: StageDirectionStyle = Prefs.stageDirectionStyle
     @AppStorage(PrefKey.headingStyle.rawValue) private var headingStyle: String = "title"
     @AppStorage(PrefKey.textAlignment.rawValue) private var textAlignment: String = "center"
+    @AppStorage(PrefKey.scrollWhilePlaying.rawValue) private var scrollWhilePlaying: Bool = false
     @State private var defaultSpeed: Double = Prefs.defaultSpeed
     @State private var defaultFont: Double = Prefs.defaultFont
     @State private var hMirrorDefault: Bool = Prefs.hMirrorDefault
@@ -100,6 +101,14 @@ struct ReadingSettingsView: View {
                 }
                 .onChange(of: showReadingProgressBar) { _, new in
                     Prefs.showReadingProgressBar = new
+                }
+                Toggle(isOn: $scrollWhilePlaying) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("scroll while playing")
+                        Text("drag the script to catch up or go back without pausing. auto-scroll holds while your finger is down, then carries on from there. off: the script stays locked while it plays")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.dim)
+                    }
                 }
             }
 

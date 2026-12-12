@@ -47,10 +47,27 @@ final class AutoScroller {
     private var targetVelocity: CGFloat = 0
     private var voiceTimeAccumulator: TimeInterval = 0
 
+    /// True while the user's finger holds the script during playback
+    /// ("scroll while playing"). Auto-scroll does not advance while held;
+    /// the finger owns the offset. Releasing resumes from wherever the
+    /// finger left the script, with no catch-up jump for the held time.
+    private(set) var isHeldByUser: Bool = false
+
+    func beginUserHold() {
+        isHeldByUser = true
+        lastTick = nil
+    }
+
+    func endUserHold() {
+        isHeldByUser = false
+        lastTick = nil
+    }
+
     func reset() {
         lastTick = nil
         offset = 0
         didReachEnd = false
+        isHeldByUser = false
     }
 
     func resetTick() {
@@ -61,6 +78,9 @@ final class AutoScroller {
     /// Returns 0 on the first tick (baseline) and when dt is negative or
     /// unreasonably large (handles clock jumps / app resumes).
     func advance(now: Date, speed: Double) -> CGFloat {
+        // Held: keep the baseline cleared so the first tick after release
+        // is a fresh baseline, not one big step covering the held time.
+        guard !isHeldByUser else { lastTick = nil; return 0 }
         defer { lastTick = now }
         guard let last = lastTick else { return 0 }
         let dt = now.timeIntervalSince(last)

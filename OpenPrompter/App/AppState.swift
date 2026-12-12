@@ -140,6 +140,7 @@ final class AppState {
         if ProcessInfo.processInfo.arguments.contains("-autoDemo") {
             openDemoScript()
         }
+        LongScriptProbe.openIfRequested(appState: self)
         #endif
     }
 

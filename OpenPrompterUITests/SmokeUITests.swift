@@ -85,6 +85,79 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: timeout))
     }
 
+    // MARK: - Scroll while playing
+
+    /// Setting ON: a drag during playback moves the script back, and
+    /// auto-scroll carries on from there.
+    func testDragWhilePlayingMovesScriptWhenEnabled() {
+        let (before, after, later) = dragDuringPlayback(scrollWhilePlaying: true)
+        XCTAssertGreaterThan(after - before, 60, "drag back should move the script down (before \(before), after \(after))")
+        XCTAssertLessThan(later, after, "auto-scroll should resume after the drag (after \(after), later \(later))")
+    }
+
+    /// Setting OFF (default): the script stays locked while it plays.
+    func testDragWhilePlayingIsIgnoredByDefault() {
+        let (before, after, _) = dragDuringPlayback(scrollWhilePlaying: false)
+        XCTAssertLessThanOrEqual(after, before + 2, "a drag must not move the script while it plays (before \(before), after \(after))")
+    }
+
+    /// A 30-minute script draws only the blocks near the screen. Jumping
+    /// far while PAUSED (the scroll ticker is stopped then) must still land
+    /// on drawn text, never a blank screen.
+    func testLongScriptShowsTextAfterPausedJumps() {
+        let app = launchApp(extraArguments: ["-longScriptMinutes", "30"])
+        XCTAssertTrue(app.buttons["prompter.play"].waitForExistence(timeout: timeout))
+        sleep(2)
+        app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: .command)      // End of Script
+        sleep(1)
+        XCTAssertGreaterThan(readingBlock(app), 100, "End of Script should jump far down a 156-block script")
+        XCTAssertTrue(textNearMiddle(app), "no drawn text after jumping to the end")
+        app.typeKey(XCUIKeyboardKey.upArrow, modifierFlags: .command)        // Top of Script
+        sleep(1)
+        XCTAssertLessThan(readingBlock(app), 3)
+        XCTAssertTrue(textNearMiddle(app), "no drawn text after jumping back to the top")
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        for _ in 0..<4 { bottom.press(forDuration: 0.01, thenDragTo: top, withVelocity: .fast, thenHoldForDuration: 0) }
+        sleep(1)
+        XCTAssertTrue(textNearMiddle(app), "no drawn text after paused flicks")
+    }
+
+    private func readingBlock(_ app: XCUIApplication) -> Int {
+        let value = (app.otherElements["prompter.debug.drawn"].value as? String) ?? ""
+        return Int(value.components(separatedBy: "reading=").last ?? "") ?? -1
+    }
+
+    /// DEBUG readout: is the block at the reading line drawn?
+    private func textNearMiddle(_ app: XCUIApplication) -> Bool {
+        let probe = app.otherElements["prompter.debug.drawn"]
+        guard probe.waitForExistence(timeout: timeout) else { return false }
+        let value = (probe.value as? String) ?? ""
+        print("DRAWN-READOUT \(value)")
+        return value.hasPrefix("reading-drawn")
+    }
+
+    /// Plays the demo, drags downward mid-play, and returns the heading's
+    /// on-screen Y before the drag, just after it, and 2 s later.
+    private func dragDuringPlayback(scrollWhilePlaying: Bool) -> (CGFloat, CGFloat, CGFloat) {
+        let app = launchApp(extraArguments: ["-autoDemo", "-pref.scrollWhilePlaying", scrollWhilePlaying ? "YES" : "NO"])
+        assertPrompterShowsDemo(app)
+        let heading = app.staticTexts["Welcome to Open Prompter"]
+        let play = app.buttons["prompter.play"]
+        XCTAssertTrue(play.waitForExistence(timeout: timeout))
+        play.tap()
+        sleep(2)
+        let before = heading.frame.minY
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        let after = heading.frame.minY
+        sleep(2)
+        let later = heading.frame.minY
+        XCTAssertTrue(play.label.contains("PAUSE"), "playback should keep running through a drag")
+        return (before, after, later)
+    }
+
     // MARK: - Helpers
 
     private func assertPrompterShowsDemo(_ app: XCUIApplication) {

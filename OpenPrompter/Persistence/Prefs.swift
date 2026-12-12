@@ -28,6 +28,11 @@ enum PrefKey: String, CaseIterable {
     /// Show the left-edge reading-progress bar. Default ON = today's
     /// behavior (3.1).
     case showReadingProgressBar = "pref.showReadingProgressBar"
+    /// Let a finger drag move the script while it auto-scrolls. Default OFF:
+    /// the script stays locked to the auto-scroll during play (pause to
+    /// scrub). When ON, a drag moves the script and auto-scroll holds still
+    /// until the finger lifts, then continues from there at the same speed.
+    case scrollWhilePlaying = "pref.scrollWhilePlaying"
     /// Stage-direction / camera-cue display stripping (V3 sprint item 4).
     /// When on (default), the aggressive rules also strip broadened stage
     /// directions and camera cues — `[Cut to: …]`, `(beat)`, ALL-CAPS shot
@@ -266,6 +271,7 @@ enum PrefKey: String, CaseIterable {
         case .focusDefault: return false
         case .aggressiveStripping: return true
         case .showReadingProgressBar: return true   // visible, as shipped
+        case .scrollWhilePlaying: return false      // locked during play, as shipped
         case .stripStageDirections: return true
         case .stageDirectionStyle: return StageDirectionStyle.highlight.rawValue
         case .headingStyle: return "title"
@@ -724,6 +730,11 @@ enum Prefs {
     }
 
     /// Show the left-edge reading-progress bar.
+    static var scrollWhilePlaying: Bool {
+        get { defaults.bool(forKey: PrefKey.scrollWhilePlaying.rawValue) }
+        set { defaults.set(newValue, forKey: PrefKey.scrollWhilePlaying.rawValue) }
+    }
+
     static var showReadingProgressBar: Bool {
         get { defaults.bool(forKey: PrefKey.showReadingProgressBar.rawValue) }
         set { defaults.set(newValue, forKey: PrefKey.showReadingProgressBar.rawValue) }

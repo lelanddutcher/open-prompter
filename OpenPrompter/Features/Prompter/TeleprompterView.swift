@@ -104,6 +104,22 @@ struct TeleprompterView: View {
     /// here (not on the view model) because it's a gesture-recognizer
     /// transient — no need to outlive the gesture.
     @State private var manualScrollBaseline: CGFloat? = nil
+    /// True while a prompter drag is in flight. A @GestureState resets on
+    /// its own when the system CANCELS the gesture (where `onEnded` never
+    /// runs), so the scroll tick can release a playback hold that would
+    /// otherwise freeze auto-scroll.
+    @GestureState private var isDraggingPrompter = false
+    /// Blocks within ~2 screens of the viewport; the rest are laid out but
+    /// not drawn. Starts at the top of the script.
+    @State private var drawnBlocks: ClosedRange<Int>? = 0...10
+    /// Where an inertia glide started, while it runs. The view animates
+    /// from here to the new offset, so the blocks between stay drawn.
+    @State private var glideStartOffset: CGFloat? = nil
+    #if DEBUG
+    /// UI-test readout, written only when it changes so it never forces a
+    /// per-frame redraw of the prompter.
+    @State private var drawnReadout = ""
+    #endif
 
     #if DEBUG
     /// Live voice-follow diagnostics (DEBUG only, on-device). Three short
@@ -468,14 +484,18 @@ struct TeleprompterView: View {
         // translation directly to the offset.
         //
         // `minimumDistance: 10` keeps a quick tap (toggle play) from
-        // accidentally triggering a 1-pixel scroll. Drag input is ignored
-        // while playing — auto-scroll owns the offset there.
+        // accidentally triggering a 1-pixel scroll. While playing, drag input
+        // is ignored (auto-scroll owns the offset) unless "scroll while
+        // playing" is on: then the drag holds auto-scroll, moves the script,
+        // and auto-scroll resumes from there on release.
         .gesture(
             DragGesture(minimumDistance: 10)
+                .updating($isDraggingPrompter) { _, dragging, _ in dragging = true }
                 .onChanged { value in
-                    guard !vm.isPlaying else { return }
+                    guard !vm.isPlaying || Prefs.scrollWhilePlaying else { return }
                     if manualScrollBaseline == nil {
                         manualScrollBaseline = vm.scroller.offset
+                        if vm.isPlaying { vm.scroller.beginUserHold() }
                         // First tick of a fresh drag — if voice tracking
                         // is active, suspend its momentum so the velocity
                         // controller doesn't fight the user's manual
@@ -501,6 +521,13 @@ struct TeleprompterView: View {
                 .onEnded { value in
                     let baseline = manualScrollBaseline
                     manualScrollBaseline = nil
+                    // Drag during playback: resume from where the finger left
+                    // the script. No inertia glide; it would fight the
+                    // auto-scroll that takes over on the next tick.
+                    if vm.scroller.isHeldByUser {
+                        vm.scroller.endUserHold()
+                        return
+                    }
                     guard !vm.isPlaying, let baseline else { return }
 
                     // Scroll inertia. iOS already computes
@@ -524,8 +551,14 @@ struct TeleprompterView: View {
                     let clampedTarget = min(max(0, inertialTarget), vm.maxScrollOffset)
                     let inertialDistance = abs(clampedTarget - vm.scroller.offset)
                     let duration = min(0.65, max(0.18, Double(inertialDistance) / 1800.0))
+                    glideStartOffset = vm.scroller.offset
                     withAnimation(.easeOut(duration: duration)) {
                         vm.scroller.seek(to: inertialTarget, maxOffset: vm.maxScrollOffset)
+                    }
+                    updateDrawnBlocks()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.05) {
+                        glideStartOffset = nil
+                        updateDrawnBlocks()
                     }
                 }
         )
@@ -549,6 +582,7 @@ struct TeleprompterView: View {
         .task { await vm.load() }
         #if DEBUG
         .task { await RecordingSoak.run(appState: appState, vm: vm) }
+        .task { await LongScriptProbe.run(appState: appState, vm: vm) }
         #endif
         // 2.0.6: bootstrap the camera session on prompter open so a
         // fresh launch with `cameraStyle = .pip` shows a live preview
@@ -962,6 +996,13 @@ struct TeleprompterView: View {
                 VStack(alignment: .center, spacing: vm.fontSize * 0.45) {
                     ForEach(Array(vm.parsed.blocks.enumerated()), id: \.offset) { idx, block in
                         blockView(for: block)
+                            // Draw only blocks near the screen. Every block
+                            // keeps its place in the layout (so measured
+                            // frames, voice aim and section jumps stay
+                            // exact), but off-screen text is not rendered.
+                            // Rendering all of it cost ~1 GB of memory on
+                            // a 30-minute script and grew while scrolling.
+                            .opacity(drawnBlocks?.contains(idx) == true ? 1 : 0)
                             // 2.0.6: publish each rendered block's
                             // frame inside the `scriptContent` named
                             // coordinate space so voice tracking can
@@ -1008,6 +1049,22 @@ struct TeleprompterView: View {
                     }
                 )
                 .offset(y: -vm.scroller.offset)
+                #if DEBUG
+                // UI-test readout: which blocks are drawn vs. being read.
+                .overlay(alignment: .topLeading) {
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityElement()
+                        .accessibilityIdentifier("prompter.debug.drawn")
+                        .accessibilityValue(drawnReadout)
+                }
+                #endif
+                // Block frames are re-measured whenever the content moves
+                // (playback, paused drags, section jumps, Top of Script), so
+                // the drawn window follows them. The scroll ticker can't
+                // drive it: the ticker pauses with playback.
+                .onAppear { updateDrawnBlocks() }
+                .onChange(of: vm.blockFrames) { _, _ in updateDrawnBlocks() }
+                .onChange(of: vm.viewportHeight) { _, _ in updateDrawnBlocks() }
             }
             // ScrollView's own scroll is permanently disabled. The visible
             // scroll position is driven entirely by `.offset(y: -vm.scroller.offset)`
@@ -1658,6 +1715,9 @@ struct TeleprompterView: View {
         vm.lastVoiceTickAt = nil
         vm.scroller.resetVoiceVelocity()
 
+        // Re-read first: the user may have just enabled Speech Recognition
+        // in Settings without the app being relaunched.
+        tracker.refreshAuthorization()
         switch tracker.authorization {
         case .authorized:
             startVoiceOrSurfaceFailure()
@@ -1680,16 +1740,7 @@ struct TeleprompterView: View {
         let session = appState.recordingSession
         // Snapshot visible-range so the very first match is constrained
         // to what's on screen, not the whole script.
-        let topPad = vm.viewportHeight * 0.5
-        let bottomPad = vm.viewportHeight * 0.8
-        let bodyHeight = max(0, vm.contentHeight - topPad - bottomPad)
-        tracker.updateVisibleTokenRange(
-            scrollOffset: vm.scroller.offset,
-            viewportHeight: vm.viewportHeight,
-            contentHeight: vm.contentHeight,
-            bodyTopPad: topPad,
-            bodyHeight: bodyHeight
-        )
+        syncVoiceVisibleRange()
         // Flip `isActive` SYNCHRONOUSLY (start() sets it) before this tap
         // returns. Previously start() ran inside the Task below, AFTER an
         // `await` — leaving a window where the prompter-tap and play-button
@@ -1710,6 +1761,77 @@ struct TeleprompterView: View {
         // recording flow (a no-op when the camera is off). Fire-and-forget —
         // not on the critical path for voice's own tap.
         Task { await session.ensureAudioCaptureRunning() }
+    }
+
+    /// Recompute which blocks to draw. Only writes state when the window
+    /// changes (every few seconds while scrolling), so the block list is
+    /// not re-evaluated per frame.
+    /// During an inertia glide the span from its start to its end stays
+    /// drawn, so the blocks it passes don't flash blank.
+    private func updateDrawnBlocks() {
+        #if DEBUG
+        defer {
+            let reading = vm.currentBlockIndex
+            let text = "\(drawnBlocks?.contains(reading) == true ? "reading-drawn" : "reading-blank") drawn=\(drawnBlocks.map { "\($0.lowerBound)-\($0.upperBound)" } ?? "none") reading=\(reading)"
+            if text != drawnReadout { drawnReadout = text }
+        }
+        #endif
+        let previousOffset = glideStartOffset
+        let frames = vm.blockFrames
+        let count = vm.parsed.blocks.count
+        guard count > 0 else { return }
+        guard frames.count == count, vm.viewportHeight > 0 else {
+            // Not measured yet (first layout, font change): draw a window
+            // around the estimated reading block, never the whole script.
+            // Layout still measures every block; only drawing is skipped.
+            let center = vm.currentBlockIndex
+            let window = max(0, center - 10)...min(count - 1, center + 10)
+            if window != drawnBlocks { drawnBlocks = window }
+            return
+        }
+        let margin = vm.viewportHeight * 2
+        let from = min(vm.scroller.offset, previousOffset ?? vm.scroller.offset)
+        let to = max(vm.scroller.offset, previousOffset ?? vm.scroller.offset)
+        let top = from - margin
+        let bottom = to + vm.viewportHeight + margin
+        var first = count, last = -1
+        for i in 0..<count {
+            guard let f = frames[i] else { continue }
+            if f.minY + f.height < top { continue }
+            if f.minY > bottom { break }
+            first = min(first, i); last = i
+        }
+        let window: ClosedRange<Int>? = last >= first ? first...last : nil
+        if window != drawnBlocks { drawnBlocks = window }
+    }
+
+    /// DEBUG probe stands in for a finger; nothing else sets it.
+    private static var probeHoldsLikeAFinger: Bool {
+        #if DEBUG
+        LongScriptProbe.simulatingDrag
+        #else
+        false
+        #endif
+    }
+
+    /// Point the aligner at the words on screen. Measured block frames when
+    /// the prompter has laid out (exact at any script length); the linear
+    /// estimate only until then.
+    fileprivate func syncVoiceVisibleRange() {
+        let tracker = appState.voiceTracker
+        if let blocks = vm.visibleBlockRange {
+            tracker.updateVisibleTokenRange(visibleBlocks: blocks)
+            return
+        }
+        let topPad = vm.viewportHeight * 0.5
+        let bottomPad = vm.viewportHeight * 0.8
+        tracker.updateVisibleTokenRange(
+            scrollOffset: vm.scroller.offset,
+            viewportHeight: vm.viewportHeight,
+            contentHeight: vm.contentHeight,
+            bodyTopPad: topPad,
+            bodyHeight: max(0, vm.contentHeight - topPad - bottomPad)
+        )
     }
 
     /// Translate a cursor advance into a target scroll offset.
@@ -1746,16 +1868,7 @@ struct TeleprompterView: View {
         // Refresh the visible-range with current geometry FIRST. The
         // aligner uses it on the next match. Without this, a font-
         // size change would race the next match with stale geometry.
-        let topPadHandle = vm.viewportHeight * 0.5
-        let bottomPadHandle = vm.viewportHeight * 0.8
-        let bodyHeightHandle = max(0, vm.contentHeight - topPadHandle - bottomPadHandle)
-        appState.voiceTracker.updateVisibleTokenRange(
-            scrollOffset: vm.scroller.offset,
-            viewportHeight: vm.viewportHeight,
-            contentHeight: vm.contentHeight,
-            bodyTopPad: topPadHandle,
-            bodyHeight: bodyHeightHandle
-        )
+        syncVoiceVisibleRange()
         // 2.0.6: prefer the per-block frame path when available — it's
         // pixel-accurate. The captured `vm.blockFrames` give us each
         // rendered block's actual minY + height, and
@@ -1846,6 +1959,12 @@ struct TeleprompterView: View {
         // advance on `!isActive` too so it can NEVER run underneath voice —
         // the invariant backstop for the "voice tracking also has a constant
         // playback" report.
+        // A cancelled drag never reaches onEnded. Release its playback hold
+        // here so auto-scroll can't stay frozen.
+        if vm.scroller.isHeldByUser && !isDraggingPrompter && !Self.probeHoldsLikeAFinger {
+            vm.scroller.endUserHold()
+            manualScrollBaseline = nil
+        }
         if vm.isPlaying && !appState.voiceTracker.isActive {
             let delta = vm.scroller.advance(now: now, speed: vm.speed)
             vm.scroller.apply(delta: delta, maxOffset: vm.maxScrollOffset)
@@ -1858,21 +1977,13 @@ struct TeleprompterView: View {
         dispatchScriptMarkersIfRecording()
         #if DEBUG
         RecordingSoak.recordTick(offset: vm.scroller.offset)
+        LongScriptProbe.recordTick()
         #endif
         if appState.voiceTracker.isActive {
             // Keep the aligner's visible-range constraint in sync with
             // current scroll geometry so a generic word can't match an
             // offscreen instance. Cheap O(n) walk over tokens.
-            let topPadTick = vm.viewportHeight * 0.5
-            let bottomPadTick = vm.viewportHeight * 0.8
-            let bodyHeightTick = max(0, vm.contentHeight - topPadTick - bottomPadTick)
-            appState.voiceTracker.updateVisibleTokenRange(
-                scrollOffset: vm.scroller.offset,
-                viewportHeight: vm.viewportHeight,
-                contentHeight: vm.contentHeight,
-                bodyTopPad: topPadTick,
-                bodyHeight: bodyHeightTick
-            )
+            syncVoiceVisibleRange()
             // Silence handling: if no successful match in the last 1.0s,
             // release the scroll so a paused user can scroll back to
             // re-read a section without the prompter pulling forward —

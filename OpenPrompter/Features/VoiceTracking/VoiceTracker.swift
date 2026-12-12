@@ -323,6 +323,35 @@ final class VoiceTracker {
 
     // MARK: - Authorization
 
+    /// Re-read the system's speech-recognition status. The cached value is
+    /// set at launch, and iOS does not always relaunch the app when the user
+    /// turns Speech Recognition ON in Settings. Without this, an app that
+    /// launched while denied kept saying "denied, enable in Settings" after
+    /// the user had already enabled it.
+    func refreshAuthorization() {
+        guard !suppressDeviceWork else { return }
+        authorization = VoiceTrackerAuthorizationStatus(SFSpeechRecognizer.authorizationStatus())
+    }
+
+    /// The English recognizer to use. The aligner is English-only, but the
+    /// user's English need not be US English: a UK or Australian phone may
+    /// have its own variant's on-device model and not en-US. Picks the
+    /// first English locale from the user's preferred languages whose
+    /// recognizer supports on-device recognition; otherwise en-US.
+    nonisolated static func recognitionLocale(
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        supportsOnDevice: (Locale) -> Bool = { SFSpeechRecognizer(locale: $0)?.supportsOnDeviceRecognition ?? false }
+    ) -> Locale {
+        let fallback = Locale(identifier: "en-US")
+        let english = preferredLanguages
+            .map { Locale(identifier: $0) }
+            .filter { $0.language.languageCode?.identifier == "en" && $0.region != nil }
+        for candidate in english + [fallback] where supportsOnDevice(candidate) {
+            return candidate
+        }
+        return fallback
+    }
+
     /// Request speech-recognition permission. Closure runs on the main
     /// actor with the resulting status.
     func requestAuthorization(_ completion: @escaping @MainActor (VoiceTrackerAuthorizationStatus) -> Void) {
@@ -363,9 +392,16 @@ final class VoiceTracker {
     /// locale.
     @discardableResult
     func start() -> Bool {
+        refreshAuthorization()
         guard authorization == .authorized else { return false }
         guard aligner != nil else { return false }
         guard !isActive else { return true }
+        // Speech permission alone is not enough: with the microphone denied
+        // the recognizer hears silence and voice looks broken for no reason.
+        if !suppressDeviceWork, AVAudioApplication.shared.recordPermission == .denied {
+            lastFailureReason = "Voice tracking needs the microphone. Turn on Settings → Open Prompter → Microphone, then try again."
+            return false
+        }
 
         if suppressDeviceWork {
             isActive = true
@@ -410,7 +446,7 @@ final class VoiceTracker {
         // honest-false case. The REAL handling for #10 is the error mapping in
         // `userFacingMessage(forBackendError:)` below, which runs after the
         // task fails. Do not delete this, but do not trust it either.
-        if let probe = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+        if let probe = SFSpeechRecognizer(locale: Self.recognitionLocale()),
            !probe.supportsOnDeviceRecognition {
             lastFailureReason = "On-device dictation isn't available on this device, and Open Prompter never sends audio off-device. Turn on Settings → General → Keyboard → Enable Dictation, then try again. On a managed or school device this may be blocked by policy."
             return false
@@ -437,7 +473,7 @@ final class VoiceTracker {
         contextualStrings: [String]
     ) -> Bool {
         backend.start(
-            locale: Locale(identifier: "en-US"),
+            locale: Self.recognitionLocale(),
             contextualStrings: contextualStrings,
             onWords: { [weak self] words in
                 self?.handleRecognizerResult(allWords: words)
@@ -515,7 +551,7 @@ final class VoiceTracker {
     /// fallback to take. The honest resolution is to say what is wrong.
     nonisolated static func userFacingMessage(forBackendError raw: String) -> String {
         if raw.contains("kLSRErrorDomain") || raw.lowercased().contains("failed to initialize recognizer") {
-            return "Voice tracking needs Apple's on-device speech model, and it couldn't start on this device. Open Settings → General → Keyboard → Dictation, turn it on, and make sure English is downloaded — then try again. Open Prompter only uses on-device speech, so it never falls back to sending audio to a server."
+            return "Voice tracking needs Apple's on-device speech model, and it couldn't start on this device. Open Settings → General → Keyboard → Dictation, turn it on, and make sure your English is downloaded, then try again. Open Prompter only uses on-device speech, so it never falls back to sending audio to a server."
         }
         if raw.lowercased().contains("no speech") || raw.contains("1110") {
             return "Voice tracking didn't hear any speech. Check the microphone isn't muted or in use by another app."
@@ -867,8 +903,47 @@ final class VoiceTracker {
                 break
             }
         }
-        let initialLo = max(0, startIdx - margin)
-        let initialHi = min(aligner.tokens.count, endIdx + margin)
+        visibleTokenRange = widenedVisibleRange(
+            lo: max(0, startIdx - margin),
+            hi: min(aligner.tokens.count, endIdx + margin),
+            tokenCount: aligner.tokens.count,
+            margin: margin
+        )
+    }
+
+    /// Exact variant: the tokens of the blocks actually on screen, from the
+    /// prompter's measured block frames. The pixel-per-character estimate
+    /// above assumes every character is the same height; headings, spacing
+    /// and short lines break that, and the error ACCUMULATES down a script.
+    /// On a long script the estimated window can sit whole screens away
+    /// from the words being read, so the aligner refuses the right words
+    /// and tracking stalls ("loses its place"). Block frames don't drift.
+    func updateVisibleTokenRange(visibleBlocks: ClosedRange<Int>, margin: Int = 2) {
+        guard let aligner, !tokenToBlock.isEmpty else {
+            visibleTokenRange = nil
+            return
+        }
+        // tokenToBlock is ascending (blocks are tokenized in order), so
+        // binary-search the first token at/after each bound.
+        func firstToken(atOrAfterBlock block: Int) -> Int {
+            var lo = 0, hi = tokenToBlock.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if tokenToBlock[mid] < block { lo = mid + 1 } else { hi = mid }
+            }
+            return lo
+        }
+        let start = firstToken(atOrAfterBlock: visibleBlocks.lowerBound)
+        let end = firstToken(atOrAfterBlock: visibleBlocks.upperBound + 1)
+        visibleTokenRange = widenedVisibleRange(
+            lo: max(0, start - margin),
+            hi: min(aligner.tokens.count, end + margin),
+            tokenCount: aligner.tokens.count,
+            margin: margin
+        )
+    }
+
+    private func widenedVisibleRange(lo initialLo: Int, hi initialHi: Int, tokenCount: Int, margin: Int) -> Range<Int>? {
 
         // 2.0.5: at very large fonts the visible body covers only
         // 5-10 tokens. If the recognizer's first match doesn't
@@ -885,16 +960,16 @@ final class VoiceTracker {
         let hi: Int
         if initialHi - initialLo < minRangeSize {
             let center = cursor > 0
-                ? min(cursor - 1, aligner.tokens.count - 1)
+                ? min(cursor - 1, tokenCount - 1)
                 : (initialLo + initialHi) / 2
             let half = minRangeSize / 2 + margin
             lo = max(0, center - half)
-            hi = min(aligner.tokens.count, center + half)
+            hi = min(tokenCount, center + half)
         } else {
             lo = initialLo
             hi = initialHi
         }
-        visibleTokenRange = lo < hi ? lo..<hi : nil
+        return lo < hi ? lo..<hi : nil
     }
 
     // MARK: - Test seams

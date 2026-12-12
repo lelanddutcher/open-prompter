@@ -90,6 +90,25 @@ final class PrompterViewModel {
     /// scripts with mixed font sizes (headings + body).
     var blockFrames: [Int: BlockFrame] = [:]
 
+    /// Blocks that intersect the viewport, from measured frames. nil until
+    /// every block has been measured (then callers fall back to estimates).
+    var visibleBlockRange: ClosedRange<Int>? {
+        guard !parsed.blocks.isEmpty, blockFrames.count == parsed.blocks.count else { return nil }
+        let top = scroller.offset
+        let bottom = top + viewportHeight
+        var first: Int?
+        var last: Int?
+        for i in parsed.blocks.indices {
+            guard let f = blockFrames[i] else { continue }
+            if f.minY + f.height < top { continue }
+            if f.minY > bottom { break }
+            if first == nil { first = i }
+            last = i
+        }
+        guard let first, let last else { return nil }
+        return first...last
+    }
+
     /// Voice-tracking scroll target. Set on each successful alignment
     /// match; the per-frame ticker in `TeleprompterView` lerps the
     /// scroller toward this value. `nil` when no match is pending,
