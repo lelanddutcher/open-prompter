@@ -377,7 +377,7 @@ enum OrientationPolicy {
         switch aspect.canonicalShape {
         case .classic, .square, .openGate:
             return true
-        case .wide:
+        case .wide, .vertical:
             return false
         case .legacyVertical9x16:
             // Unreachable after canonicalShape (collapses to .wide). Matches
@@ -620,6 +620,12 @@ enum OrientationPolicy {
     /// so a stray persisted `.legacyVertical9x16` (V3 §07 alias, e.g. from
     /// iCloud KVS mirror lag before the one-shot migration runs) resolves to
     /// `.wide` before it ever reaches the policy table.
+    /// The shape the CAMERA captures, for every picked shape (3.5.1): the
+    /// full-sensor open-gate frame. The picked shape is cut from it by the
+    /// writer (`RecordingFramePlan`), so the capture format, the preview and
+    /// the base writer transform never depend on the picker.
+    static let captureShape: RecordingAspect = .openGate
+
     static var current: RecordingAspect {
         return (RecordingAspect(rawValue: Prefs.recordingAspect) ?? .default).canonicalShape
     }

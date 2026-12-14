@@ -35,6 +35,19 @@ enum RecordingSelfTestStash {
     }
 
     private static let key = "debug.selftest.recordTimeRotation"
+    private static let bufferKey = "debug.selftest.captureBufferDims"
+
+    /// The camera frame size at writer bring-up. Since 3.5.1 the file is a
+    /// crop of this frame, so the file's own size no longer tells the
+    /// self-test which way the camera's pixels lay.
+    nonisolated static func captureBufferDims(width: Int, height: Int) {
+        UserDefaults.standard.set([width, height], forKey: bufferKey)
+    }
+
+    nonisolated static func bufferDims() -> (width: Int, height: Int)? {
+        guard let a = UserDefaults.standard.array(forKey: bufferKey) as? [Int], a.count == 2 else { return nil }
+        return (a[0], a[1])
+    }
 
     /// Called on the main actor at REC tap (and again after a countdown, so a
     /// rotation during the count is reflected).

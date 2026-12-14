@@ -151,7 +151,7 @@ final class RecordingAspectTests: XCTestCase {
     /// Order is load-bearing: open gate FIRST (3.1) so the picker's leading
     /// row is also the fresh-install selection.
     func testSurfacedCasesExcludeAlias() {
-        XCTAssertEqual(RecordingAspect.surfacedCases, [.openGate, .wide, .classic, .square])
+        XCTAssertEqual(RecordingAspect.surfacedCases, [.openGate, .wide, .vertical, .classic, .square])
         XCTAssertFalse(RecordingAspect.surfacedCases.contains(.legacyVertical9x16))
     }
 

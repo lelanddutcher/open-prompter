@@ -231,4 +231,66 @@ final class SmokeUITests: XCTestCase {
         expectation(for: paused, evaluatedWith: play)
         waitForExpectations(timeout: timeout)
     }
+
+    // MARK: - Recording combinations
+
+    /// The gated picker row is a labelled row; its menu is the inner button.
+    private func openMenu(_ row: XCUIElement) {
+        XCTAssertTrue(row.waitForExistence(timeout: timeout))
+        let inner = row.buttons.firstMatch
+        (inner.exists ? inner : row).tap()
+    }
+
+    private func openRecordingSettings(_ app: XCUIApplication) {
+        assertPrompterShowsDemo(app)
+        app.buttons["Back to library"].tap()
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: timeout))
+        menu.tap()
+        app.buttons["Settings"].tap()
+        let capture = app.staticTexts["camera & recording"].firstMatch
+        XCTAssertTrue(capture.waitForExistence(timeout: timeout), "camera & recording row missing")
+        capture.tap()
+    }
+
+    /// On iPhone 17 Pro Max, open gate cannot run at 60 fps: the 60 fps row
+    /// is greyed out while open gate is picked, and open gate and cinematic
+    /// are greyed out once 60 fps is picked with another shape. Starts from
+    /// the defaults (open gate, 30 fps): prefs passed as launch arguments
+    /// would override every write the screen makes.
+    func testOpenGateAt60FpsIsGreyedOut() {
+        let app = launchApp(extraArguments: ["-autoDemo", "-fakeCameraIPhone17ProMax"])
+        openRecordingSettings(app)
+
+        let framerate = app.buttons["settings.framerate"]
+        XCTAssertTrue(framerate.waitForExistence(timeout: timeout), "framerate picker missing")
+        openMenu(framerate)
+        let sixty = app.buttons["60 fps — not with open gate"]
+        XCTAssertTrue(sixty.waitForExistence(timeout: timeout), "60 fps row is not marked")
+        XCTAssertFalse(sixty.isEnabled, "60 fps must be greyed out with open gate")
+        app.buttons["30 fps"].tap()
+
+        let aspect = app.buttons["settings.aspect"]
+        openMenu(aspect)
+        app.buttons["16:9 widescreen"].tap()
+        openMenu(framerate)
+        let sixtyNow = app.buttons["60 fps"]
+        XCTAssertTrue(sixtyNow.waitForExistence(timeout: timeout))
+        XCTAssertTrue(sixtyNow.isEnabled)
+        sixtyNow.tap()
+
+        // ... and greys out open gate and cinematic at 60 fps.
+        openMenu(aspect)
+        let openGate = app.buttons["open gate (full sensor) — 30 fps max"]
+        XCTAssertTrue(openGate.waitForExistence(timeout: timeout), "open gate row is not marked at 60 fps")
+        XCTAssertFalse(openGate.isEnabled)
+        app.buttons["16:9 widescreen"].tap()
+
+        let stabilization = app.buttons["settings.stabilization"]
+        for _ in 0..<4 where !stabilization.isHittable { app.swipeUp() }
+        openMenu(stabilization)
+        let cinematic = app.buttons["cinematic — not at 60 fps"]
+        XCTAssertTrue(cinematic.waitForExistence(timeout: timeout), "cinematic row is not marked at 60 fps")
+        XCTAssertFalse(cinematic.isEnabled)
+    }
 }

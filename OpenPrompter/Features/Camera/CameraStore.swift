@@ -690,13 +690,19 @@ final class CameraStore {
         // honors the choice when iOS 26 + the format support it, and falls
         // back to the historical largest-area `.openGate` behaviour
         // otherwise. `.canonicalShape` collapses a stray legacy alias (V3 §07).
-        let framerate = RecordingFramerate(rawValue: Prefs.recordingFramerate) ?? .default
+        //
+        // 3.5.1: the camera captures the full-sensor frame for EVERY shape
+        // (`OrientationPolicy.captureShape`); the writer cuts the picked
+        // shape from it at REC (`RecordingFramePlan`). The frame rate is
+        // clamped to one this shape can use (open gate is full-sensor only
+        // at some rates), so a stored impossible combination never reaches
+        // the camera.
+        let framerate = Self.effectiveFramerate()
         let fps = Double(framerate.fps)
-        let userAspect = (RecordingAspect(rawValue: Prefs.recordingAspect) ?? .default).canonicalShape
         guard let choice = Self.selectOpenGateFormat(
             from: device.formats,
             preferredFPS: fps,
-            userAspect: userAspect
+            userAspect: OrientationPolicy.captureShape
         ) else {
             // No format covers the requested framerate. Leave the device
             // default in place rather than misconfiguring it.
@@ -1211,6 +1217,7 @@ final class CameraStore {
             let requestedRaw: String
             switch userAspect.canonicalShape {
             case .wide:      requestedRaw = "AVCaptureAspectRatio9x16"  // SWAPPED: 16:9 shape → request iOS 9x16
+            case .vertical:  requestedRaw = "AVCaptureAspectRatio9x16"  // legacy selector path only
             case .square:    requestedRaw = "AVCaptureAspectRatio1x1"
             case .classic:   requestedRaw = "AVCaptureAspectRatio4x3"
             case .openGate:  requestedRaw = "" // unreachable (handled by the .openGate branch above)
@@ -1262,6 +1269,67 @@ final class CameraStore {
             (rhs.descriptor.width * rhs.descriptor.height)
     }
 
+    // MARK: - Capabilities (3.5.1)
+
+    /// What this camera can do together. Computed once from the format list;
+    /// the formats of a built-in camera do not change while the app runs.
+    nonisolated static func recordingCapabilities() -> RecordingCapabilities {
+        cachedCapabilities
+    }
+
+    nonisolated private static let cachedCapabilities: RecordingCapabilities = {
+        #if DEBUG
+        // UI tests: the simulator has no camera. Stand in for iPhone 17 Pro
+        // Max's measured formats (square sensor at 24/30, 16:9 at 60).
+        if ProcessInfo.processInfo.arguments.contains("-fakeCameraIPhone17ProMax") {
+            return RecordingCapabilities.from(choices: [
+                .fps24: .init(shapeRatio: 1, supportsCinematic: true),
+                .fps30: .init(shapeRatio: 1, supportsCinematic: true),
+                .fps60: .init(shapeRatio: 16.0 / 9.0, supportsCinematic: false)
+            ])
+        }
+        #endif
+        guard let device = selectFrontCameraDevice() else { return .unrestricted }
+        return capabilities(for: device.formats)
+    }()
+
+    nonisolated static func capabilities(for formats: [AVCaptureDevice.Format]) -> RecordingCapabilities {
+        var choices: [RecordingFramerate: RecordingCapabilities.CaptureChoice] = [:]
+        for rate in RecordingFramerate.allCases {
+            guard let pick = selectOpenGateFormat(
+                from: formats, preferredFPS: Double(rate.fps), userAspect: OrientationPolicy.captureShape
+            ) else { continue }
+            // A pick from the unfiltered fallback cannot be recorded.
+            guard isRecordablePixelFormat(pick.format.formatDescription) else { continue }
+            let dims = CMVideoFormatDescriptionGetDimensions(pick.format.formatDescription)
+            var cinematic = true
+            #if os(iOS)
+            cinematic = pick.format.isVideoStabilizationModeSupported(RecordingStabilization.cinematic.avMode)
+                || pick.format.isVideoStabilizationModeSupported(.cinematic)
+            #endif
+            choices[rate] = .init(
+                shapeRatio: RecordingCapabilities.shapeRatio(
+                    width: Int(dims.width), height: Int(dims.height), dynamicAspectRaw: pick._dynamicAspectRaw
+                ),
+                supportsCinematic: cinematic
+            )
+        }
+        return choices.isEmpty ? .unrestricted : RecordingCapabilities.from(choices: choices)
+    }
+
+    /// The frame rate a take uses for the stored shape and rate.
+    nonisolated static func effectiveFramerate() -> RecordingFramerate {
+        let requested = RecordingFramerate(rawValue: Prefs.recordingFramerate) ?? .default
+        let shape = RecordingAspect(rawValue: Prefs.recordingAspect) ?? .default
+        return recordingCapabilities().effectiveFramerate(shape: shape, requested: requested)
+    }
+
+    /// The stabilization a take uses at the effective frame rate.
+    nonisolated static func effectiveStabilization() -> RecordingStabilization {
+        let requested = RecordingStabilization(rawValue: Prefs.recordingStabilization) ?? .off
+        return recordingCapabilities().effectiveStabilization(requested, framerate: effectiveFramerate())
+    }
+
     /// Returns the set of `RecordingAspect` values the front camera's
     /// formats actually support on this device and OS. Used by the Settings
     /// picker so the user can only choose aspects their hardware can deliver.
@@ -1282,6 +1350,14 @@ final class CameraStore {
     /// This is a static query (no running session required) so it can be
     /// called from Settings before the camera is activated.
     nonisolated static func supportedRecordingAspects() -> Set<RecordingAspect> {
+        // 3.5.1: every shape is a writer crop of the full-sensor frame, so
+        // every shape works on every camera.
+        return Set(RecordingAspect.surfacedCases)
+    }
+
+    /// Pre-3.5.1 rule, kept for reference: shapes that needed the camera to
+    /// reshape its own frame.
+    nonisolated static func legacySupportedRecordingAspects() -> Set<RecordingAspect> {
         // openGate / 4:3 (classic) / 16:9 (wide) work everywhere.
         var supported: Set<RecordingAspect> = [.openGate, .classic, .wide]
 

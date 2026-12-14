@@ -181,7 +181,7 @@ final class PreviewView: UIView {
         guard let connection = previewLayer.connection,
               connection.isVideoRotationAngleSupported(90) else { return }
 
-        let aspect = OrientationPolicy.current
+        let aspect = OrientationPolicy.captureShape   // 3.5.1: capture is the same for every picked shape
 
         var bufferShape: OrientationPolicy.BufferShape?
         var sourceTag: String = "default"

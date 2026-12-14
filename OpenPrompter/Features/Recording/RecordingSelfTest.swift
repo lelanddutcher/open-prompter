@@ -432,24 +432,29 @@ enum RecordingSelfTest {
         // failed. That is the same measure-the-wrong-moment defect the
         // record-time stash was introduced to remove, left behind in the one
         // line that decides pass/fail.
-        let expectedTransform = OrientationPolicy.writerTransform(
-            for: pickerAspect,
+        // 3.5.1: the file is the frame plan's crop of the camera frame, so
+        // the expectation is rebuilt from the CAMERA frame size stashed at
+        // writer bring-up (falling back to the file's size for takes made
+        // before the stash existed).
+        let captureDims = RecordingSelfTestStash.bufferDims() ?? (videoWidth, videoHeight)
+        let plan = RecordingFramePlan.make(
+            shape: pickerAspect,
             captureDeltaDegrees: CGFloat(context.rotationCaptureDeltaDegrees),
-            bufferShape: bufferShape,
-            mirrored: Prefs.recordingMirrorVideo
+            bufferWidth: captureDims.width,
+            bufferHeight: captureDims.height,
+            mirrored: Prefs.recordingMirrorVideo,
+            resolution: RecordingResolution(rawValue: UserDefaults.standard.string(
+                forKey: PrefKey.recordingResolution.rawValue) ?? "") ?? .default
         )
+        _ = bufferShape
+        let expectedTransform = plan.transform
         let expectedTransformArray: [Double] = [
             Double(expectedTransform.a), Double(expectedTransform.b),
             Double(expectedTransform.c), Double(expectedTransform.d)
         ]
         let transformMatches = transformsAreClose(preferredTransform, expectedTransformArray, tolerance: 0.01)
-        let expectedAspectRatio = expectedPlaybackAspectRatio(
-            for: pickerAspect,
-            hold: capturedHold,
-            bufferShape: bufferShape,
-            bufferWidth: videoWidth,
-            bufferHeight: videoHeight
-        )
+        let expectedAspectRatio = plan.playbackHeight > 0
+            ? Double(plan.playbackWidth) / Double(plan.playbackHeight) : 0
         let actualPlaybackAspect = playbackH > 0 ? Double(playbackW) / Double(playbackH) : 0.0
         // Vacuous-true when expectedAspectRatio == 0 (the N/A sentinel for
         // .openGate, where playback aspect is device-dependent). This keeps
@@ -494,7 +499,10 @@ enum RecordingSelfTest {
         // held upright plays portrait-or-square, held sideways plays
         // landscape-or-square. Assert against the captured hold so a landscape
         // self-test doesn't emit a false red flag.
-        let wantsPortraitForHold = OrientationPolicy.wantsPortraitPlayback(for: capturedHold)
+        // 3.5.1: the picked shape decides the file's orientation; only open
+        // gate follows the hold.
+        let wantsPortraitForHold = pickerAspect.deliveredAspect.map { $0.height >= $0.width }
+            ?? OrientationPolicy.wantsPortraitPlayback(for: capturedHold)
         let orientationOK = playbackW > 0 && playbackH > 0 &&
             (wantsPortraitForHold ? playbackH >= playbackW : playbackW >= playbackH)
         assertions.append(.init(

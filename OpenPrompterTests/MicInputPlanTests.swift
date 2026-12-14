@@ -105,4 +105,11 @@ final class MicInputPlanTests: XCTestCase {
         XCTAssertEqual(listed.map(\.id), [airPodsHQ.uid, usbMic.uid])
         XCTAssertEqual(listed.first?.displayName, "bluetooth — airpods pro")
     }
+
+    /// An unplugged pinned mic is named, never shown as its raw port UID.
+    func testDisconnectedPinLabelUsesTheSavedName() {
+        XCTAssertEqual(AudioRouteMonitor.disconnectedPinLabel(name: "usb — rode ai-micro"),
+                       "usb — rode ai-micro — not connected")
+        XCTAssertEqual(AudioRouteMonitor.disconnectedPinLabel(name: "  "), "pinned mic — not connected")
+    }
 }

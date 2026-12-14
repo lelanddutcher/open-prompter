@@ -129,6 +129,9 @@ enum PrefKey: String, CaseIterable {
     /// `"builtin"` (default). Per-device — NOT mirrored to iCloud, since
     /// a paired iPad will see a different set of accessories.
     case recordingMicSource = "pref.recording.micSource"
+    /// Display name of the pinned accessory mic, saved when it is picked so
+    /// Settings can name it after it is unplugged. Per-device, not mirrored.
+    case recordingMicSourceName = "pref.recording.micSourceName"
     /// Stabilization mode — `"off"` / `"standard"` / `"cinematic"`. Default
     /// `"off"` (mounted-rig assumption per V2 Design 02 §"Stabilization").
     /// Mirrored.
@@ -304,6 +307,7 @@ enum PrefKey: String, CaseIterable {
         case .recordingResolution:     return RecordingResolution.default.rawValue
         case .recordingFramerate:      return "fps30"
         case .recordingMicSource:      return "builtin"
+        case .recordingMicSourceName:  return ""
         case .recordingStabilization:  return "off"
         case .recordingCountdown:      return "three"
         // The default is filled in lazily by `Prefs.recordingIndicator`
@@ -684,6 +688,12 @@ enum Prefs {
                 defaults.removeObject(forKey: PrefKey.recordingMicSource.rawValue)
             }
         }
+    }
+
+    /// Display name for the pinned accessory mic (see `recordingMicSourceName`).
+    static var recordingMicSourceName: String {
+        get { defaults.string(forKey: PrefKey.recordingMicSourceName.rawValue) ?? "" }
+        set { defaults.set(newValue, forKey: PrefKey.recordingMicSourceName.rawValue) }
     }
 
     static var recordingStabilization: String {

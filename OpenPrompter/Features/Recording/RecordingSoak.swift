@@ -106,7 +106,35 @@ enum RecordingSoak {
         }
     }
 
+    /// `-dumpCameraFormats`: write every front-camera format (size, pixel
+    /// format, frame-rate range, dynamic aspects) to Documents/Formats.json.
+    static func dumpFormatsIfRequested() {
+        guard ProcessInfo.processInfo.arguments.contains("-dumpCameraFormats"),
+              let device = CameraStore.selectFrontCameraDevice() else { return }
+        func fourCC(_ c: FourCharCode) -> String {
+            String(bytes: [24, 16, 8, 0].map { UInt8((c >> $0) & 0xFF) }, encoding: .ascii) ?? "\(c)"
+        }
+        var rows: [[String: Any]] = []
+        for f in device.formats {
+            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            var dyn: [String] = []
+            #if os(iOS)
+            if #available(iOS 26.0, *) { dyn = f.supportedDynamicAspectRatios.map(\.rawValue) }
+            #endif
+            rows.append(["w": Int(d.width), "h": Int(d.height),
+                         "pix": fourCC(CMFormatDescriptionGetMediaSubType(f.formatDescription)),
+                         "maxFps": f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0,
+                         "dynamic": dyn])
+        }
+        let report: [String: Any] = ["device": device.localizedName, "type": device.deviceType.rawValue, "formats": rows]
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Formats.json")
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
     static func run(appState: AppState, vm: PrompterViewModel) async {
+        dumpFormatsIfRequested()
         if voiceSeconds != nil { await runVoice(appState: appState); return }
         guard let seconds = requestedSeconds else { return }
         Prefs.recordingCountdown = "off"

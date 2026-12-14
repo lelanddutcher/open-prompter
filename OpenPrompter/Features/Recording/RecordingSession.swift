@@ -641,7 +641,7 @@ final class RecordingSession {
         cameraSession: AVCaptureSession,
         cameraSessionQueue: DispatchQueue
     ) async throws {
-        let stabilization = RecordingStabilization(rawValue: Prefs.recordingStabilization) ?? .off
+        let stabilization = CameraStore.effectiveStabilization()
 
         // Activate the audio session for recording. Running this once at
         // start-of-take rather than session-load time keeps a non-recording
@@ -766,13 +766,28 @@ final class RecordingSession {
         guard writerWidth > 0 && writerHeight > 0 else { return nil }
 
         let quality = RecordingQuality(rawValue: Prefs.recordingQuality) ?? .default
-        let framerate = RecordingFramerate(rawValue: Prefs.recordingFramerate) ?? .default
+        // The rate the camera was actually configured for (a stored
+        // combination the camera cannot do is clamped the same way there).
+        let framerate = CameraStore.effectiveFramerate()
         // GitHub #6: optional resolution cap, applied by the encoder. The
         // source dims above stay the input to `bufferShape` / orientation.
         let resolution = RecordingResolution(
             rawValue: UserDefaults.standard.string(forKey: PrefKey.recordingResolution.rawValue) ?? ""
         ) ?? .default
-        let output = resolution.outputDimensions(width: writerWidth, height: writerHeight)
+        // 3.5.1: the picked shape is cut from the full-sensor frame here,
+        // turned by the hold latched at REC (`lockedCaptureDeltaDegrees`).
+        // 16:9 is always a wide file, 9:16 always tall; see
+        // `RecordingFramePlan`.
+        let captureDelta = writerStateLock.withLock { $0.lockedCaptureDeltaDegrees }
+        let plan = RecordingFramePlan.make(
+            shape: OrientationPolicy.current,
+            captureDeltaDegrees: captureDelta,
+            bufferWidth: writerWidth,
+            bufferHeight: writerHeight,
+            mirrored: Prefs.recordingMirrorVideo,
+            resolution: resolution
+        )
+        let output = (width: plan.encodedWidth, height: plan.encodedHeight)
 
         // Fixed per-tier bitrate, framerate-aware (60 fps gets a 50% bonus).
         // We don't scale by pixel count — HEVC compresses very efficiently
@@ -864,9 +879,11 @@ final class RecordingSession {
         )
         #endif
 
-        if output.width != writerWidth || output.height != writerHeight {
-            // Same aspect ratio, smaller frame: scale the whole image.
-            videoSettings[AVVideoScalingModeKey] = AVVideoScalingModeResizeAspect
+        if plan.needsScaling {
+            // ResizeAspectFill scales to cover the output and trims the
+            // overflow equally from both sides: a center crop for a shape
+            // change, a plain downscale when only the resolution cap applies.
+            videoSettings[AVVideoScalingModeKey] = AVVideoScalingModeResizeAspectFill
         }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = true
@@ -916,13 +933,11 @@ final class RecordingSession {
         // level and universally honoured, but per this file's orientation
         // history inverts rotation handedness and would put the whole
         // verified transform table back in play.
-        let captureDelta = writerStateLock.withLock { $0.lockedCaptureDeltaDegrees }
-        videoInput.transform = OrientationPolicy.writerTransform(
-            for: OrientationPolicy.current,   // .canonicalShape applied inside
-            captureDeltaDegrees: captureDelta,
-            bufferShape: bufferShape,
-            mirrored: Prefs.recordingMirrorVideo
-        )
+        _ = bufferShape
+        videoInput.transform = plan.transform
+        #if DEBUG
+        RecordingSelfTestStash.captureBufferDims(width: writerWidth, height: writerHeight)
+        #endif
 
         // Audio input — AAC, voiceover bitrate.
         let audioSettings: [String: Any] = [

@@ -4,6 +4,14 @@
 //
 //  User-configurable recording aspect ratio.
 //
+//  3.5.1 — THE SHAPE IS THE DELIVERED FILE. Every shape captures the same
+//  full-sensor frame (`OrientationPolicy.captureShape`). At REC the writer
+//  center-crops that frame to the picked shape, turned to match how the
+//  phone is held at that moment (`RecordingFramePlan`). So 16:9 is always a
+//  wide file, 9:16 always a tall one, whether the phone is upright or
+//  sideways; only open gate follows the hold. The V3 notes below describe
+//  the older "shape by hold" model and are kept for history.
+//
 //  V3 §07 (landscape auto-orientation) reworked this enum to SHAPE-ONLY.
 //  Orientation (portrait vs landscape) is no longer the picker's job — it
 //  is derived at REC tap from how the phone is physically held (see
@@ -80,6 +88,11 @@ enum RecordingAspect: String, CaseIterable, Codable, Hashable, Sendable {
     /// on every device and OS we ship to — there is nothing to fall back FROM.
     case openGate = "openGate"
 
+    /// Vertical 9:16 — TikTok / Reels / Shorts. Always a tall file. Held
+    /// sideways it is a tall crop of the frame. New raw value: the legacy
+    /// `"ratio9x16"` string is still migrated onto `.wide` at launch.
+    case vertical = "vertical9x16"
+
     // MARK: - Downgrade-safety / migration-only (NOT offered in the picker)
 
     /// The old "9:16 vertical" case. Kept ONLY so a persisted `"ratio9x16"`
@@ -96,7 +109,7 @@ enum RecordingAspect: String, CaseIterable, Codable, Hashable, Sendable {
     /// (alias included, for Codable round-trip coverage). The picker uses
     /// `surfacedCases`, not `allCases`.
     static var allCases: [RecordingAspect] {
-        [.wide, .square, .classic, .openGate, .legacyVertical9x16]
+        [.wide, .vertical, .square, .classic, .openGate, .legacyVertical9x16]
     }
 
     /// Collapse the downgrade-safety alias onto its shape. `legacyVertical9x16`
@@ -114,7 +127,7 @@ enum RecordingAspect: String, CaseIterable, Codable, Hashable, Sendable {
     /// alias by construction. `availableAspects` in the settings view filters
     /// this by device support.
     static var surfacedCases: [RecordingAspect] {
-        [.openGate, .wide, .classic, .square]
+        [.openGate, .wide, .vertical, .classic, .square]
     }
 
     /// Default for *new* users (3.1): the full-sensor readout. `.wide` used to
@@ -137,6 +150,7 @@ enum RecordingAspect: String, CaseIterable, Codable, Hashable, Sendable {
     var displayName: String {
         switch canonicalShape {
         case .wide:      return "16:9 widescreen"
+        case .vertical:  return "9:16 vertical"
         case .square:    return "1:1 square"
         case .classic:   return "4:3 classic"
         case .openGate:  return "open gate (full sensor)"
@@ -150,11 +164,24 @@ enum RecordingAspect: String, CaseIterable, Codable, Hashable, Sendable {
     /// auto-orientation rule where it matters (V3 §07).
     var helpText: String {
         switch canonicalShape {
-        case .wide:      return "youtube, landscape, or vertical — follows how you hold the phone"
+        case .wide:      return "youtube — always a wide video, upright or sideways"
+        case .vertical:  return "tiktok, reels, shorts — always a tall video"
         case .square:    return "instagram feed — same either way"
-        case .classic:   return "talking-head; 3:4 tall or 4:3 wide by hold"
-        case .openGate:  return "widest your camera captures — square on iPhone 17, vertical elsewhere; reframe in post"
-        case .legacyVertical9x16: return "youtube, landscape, or vertical — follows how you hold the phone"
+        case .classic:   return "4:3 wide, upright or sideways"
+        case .openGate:  return "widest your camera captures — square on iPhone 17; reframe in post"
+        case .legacyVertical9x16: return "youtube — always a wide video, upright or sideways"
+        }
+    }
+
+    /// Display-space width:height of the delivered file, or nil for open
+    /// gate (the camera's own frame, turned by the hold).
+    var deliveredAspect: (width: Int, height: Int)? {
+        switch canonicalShape {
+        case .wide, .legacyVertical9x16: return (16, 9)
+        case .vertical:  return (9, 16)
+        case .classic:   return (4, 3)
+        case .square:    return (1, 1)
+        case .openGate:  return nil
         }
     }
 
@@ -182,6 +209,7 @@ enum RecordingAspect: String, CaseIterable, Codable, Hashable, Sendable {
     var avAspectRatio: AVCaptureDevice.AspectRatio? {
         switch canonicalShape {
         case .wide:      return .ratio9x16   // SWAPPED: raw "ratio16x9" → request iOS 9x16 (verified portrait buffer)
+        case .vertical:  return .ratio9x16   // capture no longer reshapes per shape; kept for exhaustiveness
         case .square:    return .ratio1x1
         case .classic:   return .ratio4x3
         case .openGate:  return nil
@@ -203,7 +231,7 @@ enum RecordingAspect: String, CaseIterable, Codable, Hashable, Sendable {
     var requiresIOS26: Bool {
         switch canonicalShape {
         case .square: return true
-        case .wide, .classic, .openGate: return false
+        case .wide, .vertical, .classic, .openGate: return false
         case .legacyVertical9x16: return false  // resolves to .wide
         }
     }

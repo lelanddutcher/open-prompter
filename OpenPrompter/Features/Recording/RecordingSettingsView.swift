@@ -66,12 +66,15 @@ struct RecordingSettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
 
-                Picker("framerate", selection: $framerateRaw) {
-                    ForEach(RecordingFramerate.allCases, id: \.rawValue) { f in
-                        Text(f.displayName).tag(f.rawValue)
+                GatedMenuPicker(
+                    title: "framerate",
+                    identifier: "settings.framerate",
+                    selection: $framerateRaw,
+                    options: RecordingFramerate.allCases.map { f in
+                        .init(value: f.rawValue, label: f.displayName,
+                              note: capabilities.framerateNote(f, shape: aspect))
                     }
-                }
-                .pickerStyle(.menu)
+                )
                 Text("30 is the social-platform standard. 60 is for slow-mo in post.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
@@ -83,13 +86,16 @@ struct RecordingSettingsView: View {
                 // it on older iOS rather than silently demoting the user's
                 // choice. The other three (4:3, 16:9, open gate) work
                 // everywhere via the existing largest-area fallback.
-                Picker("aspect", selection: $aspectRaw) {
-                    ForEach(availableAspects, id: \.rawValue) { aspect in
-                        Text(aspect.displayName).tag(aspect.rawValue)
+                GatedMenuPicker(
+                    title: "aspect",
+                    identifier: "settings.aspect",
+                    selection: $aspectRaw,
+                    options: availableAspects.map { shape in
+                        .init(value: shape.rawValue, label: shape.displayName,
+                              note: capabilities.shapeNote(shape, framerate: framerate))
                     }
-                }
-                .pickerStyle(.menu)
-                Text("aspect sets the shape. hold the phone upright for tall, sideways for wide — the recording follows.")
+                )
+                Text(aspectFootnote)
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
 
@@ -113,18 +119,21 @@ struct RecordingSettingsView: View {
                     ForEach(routeMonitor.selectableInputs) { input in
                         Text(input.displayName).tag(input.id)
                     }
-                    // If the user pinned an accessory that isn't currently
-                    // present, show it in italic so they know the pin is
-                    // preserved for when it reconnects.
-                    if let pinnedUID = pinIfNotConnected() {
-                        Text("\(pinnedUID) (not connected)")
-                            .italic()
+                    // A pinned accessory that is unplugged stays pinned, so
+                    // it is used again when it comes back. Name it as not
+                    // connected; recording uses the built-in mic meanwhile.
+                    if pinIfNotConnected() != nil {
+                        Text(AudioRouteMonitor.disconnectedPinLabel(name: Prefs.recordingMicSourceName))
                             .tag(pinnedMic)
                     }
                 }
                 .pickerStyle(.menu)
+                .accessibilityIdentifier("settings.micSource")
                 .onChange(of: pinnedMic) { _, new in
                     Prefs.recordingMicSource = new
+                    if let picked = routeMonitor.selectableInputs.first(where: { $0.id == new }) {
+                        Prefs.recordingMicSourceName = picked.displayName
+                    }
                     // Re-route a live capture session to the new pick now,
                     // not at the next take.
                     AudioSessionCoordinator.shared.refreshInputRouting()
@@ -136,6 +145,7 @@ struct RecordingSettingsView: View {
                 .onAppear {
                     AudioSessionCoordinator.shared.claim(.inputDiscovery, configuration: .inputDiscovery)
                     routeMonitor.refresh()
+                    rememberPinnedMicName()
                     // 3.1 listed the built-in mic as its own row, so a user may
                     // have pinned its port UID. 3.2 lists it once, as
                     // "built-in"; map the old pin so the picker shows it.
@@ -145,8 +155,15 @@ struct RecordingSettingsView: View {
                         pinnedMic = MicInputPlan.builtInPin
                     }
                 }
+                .onChange(of: routeMonitor.availableInputs) { _, _ in rememberPinnedMicName() }
                 .onDisappear {
                     AudioSessionCoordinator.shared.release(.inputDiscovery)
+                }
+                if pinIfNotConnected() != nil {
+                    Text("that mic isn't connected. recordings use the built-in mic until you plug it back in.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.dim)
+                        .accessibilityIdentifier("settings.micSource.disconnected")
                 }
                 Text("auto lets ios pick — it can grab whatever bluetooth headset you have nearby. built-in is safer if you keep airpods on your desk.")
                     .font(.system(size: 12))
@@ -163,12 +180,16 @@ struct RecordingSettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
 
-                Picker("stabilization", selection: $stabilizationRaw) {
-                    ForEach(RecordingStabilization.allCases, id: \.rawValue) { s in
-                        Text(s.displayName).tag(s.rawValue)
+                GatedMenuPicker(
+                    title: "stabilization",
+                    identifier: "settings.stabilization",
+                    selection: $stabilizationRaw,
+                    options: RecordingStabilization.allCases.map { s in
+                        .init(value: s.rawValue, label: s.displayName,
+                              note: capabilities.allows(stabilization: s, framerate: framerate)
+                                ? nil : "not at \(framerate.displayName)")
                     }
-                }
-                .pickerStyle(.menu)
+                )
                 Text("off is best when the phone is mounted. standard helps for hand-held.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
@@ -204,10 +225,39 @@ struct RecordingSettingsView: View {
                     .foregroundStyle(Theme.dim)
             }
         }
+        .onAppear { settleCombination() }
+        .onChange(of: aspectRaw) { _, _ in settleCombination() }
+        .onChange(of: framerateRaw) { _, _ in settleCombination() }
     }
 
     private var framerate: RecordingFramerate {
         RecordingFramerate(rawValue: framerateRaw) ?? .fps30
+    }
+
+    private var aspect: RecordingAspect {
+        RecordingAspect(rawValue: aspectRaw)?.canonicalShape ?? .default
+    }
+
+    private var capabilities: RecordingCapabilities { CameraStore.recordingCapabilities() }
+
+    private var aspectFootnote: String {
+        aspect == .openGate
+            ? "open gate keeps the whole sensor and follows how you hold the phone. reframe in post."
+            : "the shape is the video you get, upright or sideways. the crop is set when you press record."
+    }
+
+    /// Settles a stored combination the camera cannot do (a pick made in an
+    /// older build, or synced from another device): the shape wins, the
+    /// frame rate drops to the best one the shape allows, and cinematic
+    /// steps down to standard where the camera has no cinematic mode. The
+    /// capture path clamps the same way, so this only keeps the screen
+    /// honest about what will be recorded.
+    private func settleCombination() {
+        let rate = capabilities.effectiveFramerate(shape: aspect, requested: framerate)
+        if rate != framerate { framerateRaw = rate.rawValue }
+        let stab = RecordingStabilization(rawValue: stabilizationRaw) ?? .off
+        let settled = capabilities.effectiveStabilization(stab, framerate: rate)
+        if settled != stab { stabilizationRaw = settled.rawValue }
     }
 
     /// SHAPE cases the picker should show (V3 §07). Four rows, orientation-
@@ -232,10 +282,62 @@ struct RecordingSettingsView: View {
         return canonical.filter { supported.contains($0) }
     }
 
+    /// Pins saved before 3.5.1 have no stored name; learn it the next time
+    /// the accessory is connected while Settings is open.
+    private func rememberPinnedMicName() {
+        if let input = routeMonitor.selectableInputs.first(where: { $0.id == pinnedMic }) {
+            Prefs.recordingMicSourceName = input.displayName
+        }
+    }
+
     private func pinIfNotConnected() -> String? {
         guard pinnedMic != "auto", pinnedMic != "builtin" else { return nil }
         let connected = Set(routeMonitor.selectableInputs.map { $0.id })
         if connected.contains(pinnedMic) { return nil }
         return pinnedMic
+    }
+}
+
+/// A menu picker whose unavailable rows are disabled buttons. A
+/// `.menu`-style `Picker` ignores `.disabled` on its rows, so an impossible
+/// combination stayed tappable there.
+struct GatedMenuPicker: View {
+    struct Option: Identifiable {
+        let value: String
+        let label: String
+        /// Why the row is unavailable; nil when it can be picked.
+        let note: String?
+        var id: String { value }
+    }
+
+    let title: String
+    let identifier: String
+    @Binding var selection: String
+    let options: [Option]
+
+    var body: some View {
+        LabeledContent(title) {
+            Menu {
+                ForEach(options) { option in
+                    Button {
+                        selection = option.value
+                    } label: {
+                        if option.value == selection {
+                            Label(rowText(option), systemImage: "checkmark")
+                        } else {
+                            Text(rowText(option))
+                        }
+                    }
+                    .disabled(option.note != nil)
+                }
+            } label: {
+                Text(options.first { $0.value == selection }?.label ?? selection)
+            }
+            .accessibilityIdentifier(identifier)
+        }
+    }
+
+    private func rowText(_ option: Option) -> String {
+        option.note.map { "\(option.label) — \($0)" } ?? option.label
     }
 }

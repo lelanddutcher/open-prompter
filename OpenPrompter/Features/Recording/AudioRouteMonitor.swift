@@ -80,6 +80,14 @@ final class AudioRouteMonitor {
         inputs.filter { $0.portType != AudioPortType.builtInMic }
     }
 
+    /// Picker label for a pinned accessory that is not connected. Never the
+    /// raw port UID: before this, an unplugged USB mic showed as its UID and
+    /// read as a live choice.
+    nonisolated static func disconnectedPinLabel(name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        return "\(trimmed.isEmpty ? "pinned mic" : trimmed) — not connected"
+    }
+
     /// Lightweight wrapper around an `AVAudioSessionPortDescription` — the
     /// SDK type isn't `Sendable` and trying to publish it through the
     /// observable model triggers strict-concurrency warnings. We snapshot
