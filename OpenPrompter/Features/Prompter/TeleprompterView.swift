@@ -1033,7 +1033,11 @@ struct TeleprompterView: View {
                 .padding(.bottom, geo.size.height * 0.8)
                 .coordinateSpace(name: "scriptContent")
                 .onPreferenceChange(BlockFramesPreferenceKey.self) { frames in
-                    vm.blockFrames = frames
+                    // The preference can re-fire with the same frames (they
+                    // are content-relative). Assigning an equal dictionary to
+                    // the @Observable model would still invalidate every
+                    // reader, so skip it.
+                    if vm.blockFrames != frames { vm.blockFrames = frames }
                 }
                 .background(
                     GeometryReader { inner in

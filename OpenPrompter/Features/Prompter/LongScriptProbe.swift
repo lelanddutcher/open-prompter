@@ -169,12 +169,23 @@ enum LongScriptProbe {
 
         sample("loaded")
         vm.scroller.seek(to: 0, maxOffset: vm.maxScrollOffset)
-        let speed = max(600, Double(vm.maxScrollOffset) / 70)   // whole script in ~70 s
+        // Whole script in ~70 s, but never past 4000 pt/s (20× the user
+        // maximum of 200). On a loaded host (load average 50+) this task's
+        // samples can stall until playback ends; rerun before trusting a
+        // run with only 3 samples.
+        var speed = min(4000, max(600, Double(vm.maxScrollOffset) / 70))
+        // `-longScriptSpeed 200`: play at a reading speed instead, to check
+        // the main actor keeps serving other work during real playback.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-longScriptSpeed"), i + 1 < args.count, let v = Double(args[i + 1]) {
+            speed = v
+        }
         vm.speed = speed
         if !vm.isPlaying { vm.togglePlay() }
 
         var heldChecked = false
-        for _ in 0..<240 {
+        let ticks = min(Int(Double(vm.maxScrollOffset) / speed * 2) + 60, args.contains("-longScriptSpeed") ? 40 : .max)
+        for _ in 0..<ticks {
             try? await Task.sleep(for: .milliseconds(500))
             sample("play")
             // Scroll-while-playing model check, once, mid-script.
