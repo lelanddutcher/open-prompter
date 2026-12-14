@@ -124,10 +124,24 @@ final class RotationCoordinatorBox {
 
     // MARK: - Derived deltas (what the rest of the app consumes)
 
+    #if DEBUG
+    static let forcedCaptureDelta: CGFloat? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-forceCaptureDelta"), i + 1 < args.count,
+              let v = Double(args[i + 1]) else { return nil }
+        return CGFloat(v)
+    }()
+    #endif
+
     /// Extra rotation the RECORDED FILE needs relative to a portrait hold, in
     /// degrees, folded into `(-180, 180]`. `0` in portrait, when uncalibrated,
     /// or when no device is bound.
     var captureDeltaDegrees: CGFloat {
+        #if DEBUG
+        // `-forceCaptureDelta 90`: act as if the phone were held sideways, to
+        // verify sideways takes on a phone lying on a desk.
+        if let forced = Self.forcedCaptureDelta { return forced }
+        #endif
         guard isBound, let reference = referenceCaptureDegrees else { return 0 }
         let own = OrientationPolicy.normalizedDeltaDegrees(liveCaptureDegrees - reference)
         if own != 0 { return own }

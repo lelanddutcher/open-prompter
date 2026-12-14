@@ -118,43 +118,70 @@ final class RecordingFramePlanTests: XCTestCase {
     }
 }
 
-final class StripChoiceTests: XCTestCase {
+/// Capture choice comes from the camera's format list and the frame plan,
+/// not from a device table.
+final class CaptureChoiceTests: XCTestCase {
     private typealias D = CameraStore.FormatDescriptor
-    private let dyn = ["AVCaptureAspectRatio1x1", "AVCaptureAspectRatio16x9", "AVCaptureAspectRatio9x16"]
+    private let dyn = ["AVCaptureAspectRatio1x1", "AVCaptureAspectRatio16x9", "AVCaptureAspectRatio9x16",
+                       "AVCaptureAspectRatio4x3", "AVCaptureAspectRatio3x4"]
 
-    /// The 4:2:0 formats iPhone 17 Pro Max reports (dump, 2026-12-14), trimmed.
+    /// iPhone 17 Pro Max's 4:2:0 front formats (dump, 2026-12-14), trimmed.
     private var iPhone17: [D] {
         [
-            D(width: 3840, height: 3840, frameRateRanges: [(1, 30)], supportsDynamicAspectRatios: true, dynamicAspectRatios: dyn),
+            D(width: 1920, height: 1080, frameRateRanges: [(1, 120)]),
+            D(width: 1080, height: 1920, frameRateRanges: [(1, 120)]),
+            D(width: 1920, height: 1920, frameRateRanges: [(1, 30)], supportsDynamicAspectRatios: true, dynamicAspectRatios: dyn),
             D(width: 3840, height: 2160, frameRateRanges: [(1, 60)]),
             D(width: 2160, height: 3840, frameRateRanges: [(1, 60)]),
-            D(width: 1920, height: 1080, frameRateRanges: [(1, 120)]),
-            D(width: 1080, height: 1920, frameRateRanges: [(1, 120)])
+            D(width: 3840, height: 3840, frameRateRanges: [(1, 30)], supportsDynamicAspectRatios: true, dynamicAspectRatios: dyn),
+            D(width: 4032, height: 4032, frameRateRanges: [(1, 30)], supportsDynamicAspectRatios: true,
+              dynamicAspectRatios: ["AVCaptureAspectRatio4x3", "AVCaptureAspectRatio3x4"])
         ]
     }
 
-    private func pick(_ shape: RecordingAspect, sideways: Bool) -> String? {
-        CameraStore.stripFormatIndex(descriptors: iPhone17, fps: 60, shape: shape, sideways: sideways)
-            .map { "\(iPhone17[$0].width)x\(iPhone17[$0].height)" }
+    /// An older 4:3 front sensor.
+    private let older: [D] = [
+        D(width: 4032, height: 3024, frameRateRanges: [(1, 60)]),
+        D(width: 3840, height: 2160, frameRateRanges: [(1, 60)]),
+        D(width: 1920, height: 1080, frameRateRanges: [(1, 60)])
+    ]
+
+    private func choose(_ formats: [D], _ shape: RecordingAspect, fps: Double, sideways: Bool) -> String {
+        guard let base = CameraStore.pickOpenGateFormat(descriptors: formats, preferredFPS: fps, userAspect: .openGate) else {
+            return "none"
+        }
+        guard let c = CameraStore.captureChoiceIndex(
+            descriptors: formats, fps: fps, shape: shape,
+            captureDeltaDegrees: sideways ? 90 : 0, openGatePick: base
+        ) else { return "open gate" }
+        let d = formats[c.index]
+        let tag = c.dynamicAspectRaw?.replacingOccurrences(of: "AVCaptureAspectRatio", with: "") ?? "native"
+        return "\(d.width)x\(d.height) \(tag)"
     }
 
-    func testWideUprightTakesThePortraitStrip() {
-        XCTAssertEqual(pick(.wide, sideways: false), "2160x3840")
-        XCTAssertEqual(pick(.wide, sideways: true), "3840x2160")
-        XCTAssertEqual(pick(.vertical, sideways: false), "3840x2160")
-        XCTAssertEqual(pick(.vertical, sideways: true), "2160x3840")
-        XCTAssertEqual(pick(.classic, sideways: false), "2160x3840")
+    func testSixtyFpsTakesTheStripThatMatchesTheHold() {
+        XCTAssertEqual(choose(iPhone17, .wide, fps: 60, sideways: false), "2160x3840 native")
+        XCTAssertEqual(choose(iPhone17, .wide, fps: 60, sideways: true), "3840x2160 native")
+        XCTAssertEqual(choose(iPhone17, .vertical, fps: 60, sideways: false), "3840x2160 native")
+        XCTAssertEqual(choose(iPhone17, .vertical, fps: 60, sideways: true), "2160x3840 native")
     }
 
-    func testSquareAndOpenGateKeepTheOpenGatePick() {
-        XCTAssertNil(pick(.square, sideways: false))
-        XCTAssertNil(pick(.openGate, sideways: false))
+    func testThirtyFpsKeepsTheSquareSensorForEveryHold() {
+        for shape in [RecordingAspect.wide, .vertical, .classic, .square] {
+            for sideways in [false, true] {
+                XCTAssertEqual(choose(iPhone17, shape, fps: 30, sideways: sideways), "3840x3840 1x1", "\(shape) \(sideways)")
+            }
+        }
     }
 
-    func testNoStripsOnAFourByThreeSensor() {
-        let older = [D(width: 4032, height: 3024, frameRateRanges: [(1, 60)]),
-                     D(width: 1080, height: 1920, frameRateRanges: [(1, 60)])]
-        XCTAssertNil(CameraStore.stripFormatIndex(descriptors: older, fps: 60, shape: .wide, sideways: false))
+    func testOpenGateIsNotRechosen() {
+        XCTAssertEqual(choose(iPhone17, .openGate, fps: 30, sideways: false), "open gate")
+    }
+
+    func testOlderSensorKeepsItsFullReadout() {
+        XCTAssertEqual(choose(older, .wide, fps: 30, sideways: false), "4032x3024 native")
+        XCTAssertEqual(choose(older, .wide, fps: 30, sideways: true), "4032x3024 native")
+        XCTAssertEqual(choose(older, .vertical, fps: 60, sideways: false), "4032x3024 native")
     }
 
     /// Each strip, turned by the hold, plays the picked shape at full size.
@@ -168,7 +195,6 @@ final class StripChoiceTests: XCTestCase {
         XCTAssertEqual(play(.wide, 90, 3840, 2160), "3840x2160")
         XCTAssertEqual(play(.vertical, 0, 3840, 2160), "2160x3840")
         XCTAssertEqual(play(.vertical, 90, 2160, 3840), "2160x3840")
-        // A dynamic 9:16 reshape keeps its verified identity transform.
         let reshaped = RecordingFramePlan.make(shape: .openGate, captureDeltaDegrees: 0, bufferWidth: 2160, bufferHeight: 3840,
                                                mirrored: false, resolution: .full, portraitPixelsAreUpright: true)
         XCTAssertEqual(reshaped.transform, .identity)
