@@ -845,6 +845,13 @@ final class RecordingSession {
             dynamicDims = (0, 0)
         }
 
+        func fourCC(_ code: FourCharCode) -> String {
+            String(bytes: [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }, encoding: .ascii) ?? "\(code)"
+        }
+        let activeSubtype = (cameraSession?.inputs.compactMap { $0 as? AVCaptureDeviceInput }
+            .first { $0.device.hasMediaType(.video) })
+            .map { fourCC(CMFormatDescriptionGetMediaSubType($0.device.activeFormat.formatDescription)) } ?? "?"
+        RecordingSoak.firstFrameInfo = "buffer \(writerWidth)x\(writerHeight) \(fourCC(CMFormatDescriptionGetMediaSubType(formatDescription))) -> out \(output.width)x\(output.height) @\(framerate.fps) | activeFormat \(activeDims.0)x\(activeDims.1) \(activeSubtype) dynamic \(dynamicDims.0)x\(dynamicDims.1)"
         let recLog = Logger(
             subsystem: "app.openprompter.recording",
             category: "Writer-Dims-Debug"

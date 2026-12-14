@@ -161,7 +161,9 @@ final class DeviceGenerationHintTests: XCTestCase {
     //   - portrait-intent shapes (classic/square/openGate):
     //       .portrait → identity ; .landscape/.square → +π/2
     //   - landscape-intent shape (.wide, the merged 16:9):
-    //       .portrait → +π/2 ; .landscape/.square → identity
+    //       .portrait → +π/2 ; .landscape/.square → +π/2 (was identity until
+    //       2026-12-14: the 60 fps native 16:9 landscape buffer proved it
+    //       saved sideways footage; device-verified +π/2)
 
     private static let rotPiOverTwo = CGAffineTransform(rotationAngle: .pi / 2)
 
@@ -176,10 +178,7 @@ final class DeviceGenerationHintTests: XCTestCase {
             case .landscape, .square:  return rotPiOverTwo
             }
         } else {
-            switch shape {
-            case .portrait:            return rotPiOverTwo
-            case .landscape, .square:  return .identity
-            }
+            return rotPiOverTwo
         }
     }
 

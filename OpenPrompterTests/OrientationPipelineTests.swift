@@ -120,13 +120,16 @@ final class OrientationPipelineTests: XCTestCase {
         }
     }
 
-    func testWriterTransformWideLandscapeBufferIdentity() {
-        // .wide (merged 16:9) + landscape buffer is defensive-only on iPhone
-        // 17 + iOS 26.3.1 — iOS produces portrait (not landscape) buffers for
-        // the wide shape (via the swapped iOS .ratio9x16 mapping). Kept as
-        // identity for hardware classes that may produce landscape.
+    func testWriterTransformWideLandscapeBufferIsPositivePiOverTwo() {
+        // .wide at 60 fps lands on the native 3840×2160 format (no dynamic-
+        // aspect format covers 60 fps): LANDSCAPE buffer, sensor-natural
+        // pixels. Identity saved sideways footage (field report + device
+        // repro 2026-12-14). Same +π/2 as every other landscape buffer.
         let t = OrientationPolicy.writerTransform(for: .wide, bufferShape: .landscape)
-        XCTAssertEqual(t, .identity)
+        XCTAssertEqual(t.a, 0, accuracy: 1e-9)
+        XCTAssertEqual(t.b, 1, accuracy: 1e-9)
+        XCTAssertEqual(t.c, -1, accuracy: 1e-9)
+        XCTAssertEqual(t.d, 0, accuracy: 1e-9)
     }
 
     func testWriterTransformWidePortraitBufferIsPositivePiOverTwo() {
@@ -292,17 +295,18 @@ final class OrientationPipelineTests: XCTestCase {
         XCTAssertEqual(classic.c, 0, accuracy: 1e-9)
         XCTAssertEqual(classic.d, -1, accuracy: 1e-9)
 
-        // .wide on a landscape buffer has base identity; +90 = a quarter turn.
+        // .wide on a landscape buffer has base +π/2; +90 adds a quarter turn
+        // (half turn total)...
         let wide = OrientationPolicy.writerTransform(
             for: .wide, captureDeltaDegrees: 90, bufferShape: .landscape)
-        XCTAssertEqual(wide.a, 0, accuracy: 1e-9)
-        XCTAssertEqual(wide.b, 1, accuracy: 1e-9)
+        XCTAssertEqual(wide.a, -1, accuracy: 1e-9)
+        XCTAssertEqual(wide.b, 0, accuracy: 1e-9)
 
-        // ...and -90 from the same base is the opposite quarter turn, so the
-        // two sideways holds can never collapse onto each other.
+        // ...and -90 from the same base cancels it, so the two sideways
+        // holds can never collapse onto each other.
         let wideOther = OrientationPolicy.writerTransform(
             for: .wide, captureDeltaDegrees: -90, bufferShape: .landscape)
-        XCTAssertEqual(wideOther.b, -wide.b, accuracy: 1e-9)
+        XCTAssertEqual(wideOther.a, -wide.a, accuracy: 1e-9)
     }
 
     // MARK: - 3.1 selfie-mirror composition (item 3)
@@ -311,7 +315,7 @@ final class OrientationPipelineTests: XCTestCase {
     /// about its vertical axis. With an identity base that is a pure x-flip.
     func testMirrorOnIdentityBaseIsPureHorizontalFlip() {
         let t = OrientationPolicy.writerTransform(
-            for: .wide, captureDeltaDegrees: 0, bufferShape: .landscape, mirrored: true)
+            for: .classic, captureDeltaDegrees: 0, bufferShape: .portrait, mirrored: true)
         XCTAssertEqual(t.a, -1, accuracy: 1e-9)
         XCTAssertEqual(t.b, 0, accuracy: 1e-9)
         XCTAssertEqual(t.c, 0, accuracy: 1e-9)
@@ -495,6 +499,10 @@ final class OrientationPipelineTests: XCTestCase {
             // .wide produces a portrait buffer on iPhone 17 + iOS 26 → +π/2 →
             // 3840×2160 landscape playback (verified 16:9-user-pick output).
             (".wide → portrait buffer → landscape playback", .wide, 2160, 3840, 3840, 2160),
+            // .wide at 60 fps: native 3840×2160 landscape buffer → +π/2 →
+            // tall upright playback (no 60 fps format can give an upright
+            // landscape frame from an upright phone without cropping).
+            (".wide 60 fps → landscape buffer → tall playback", .wide, 3840, 2160, 2160, 3840),
             // .classic (4:3) produces landscape buffer; rotates to portrait.
             (".classic → landscape buffer", .classic, 4032, 3024, 3024, 4032),
             // .square → square buffer, square playback.
@@ -526,7 +534,7 @@ final class OrientationPipelineTests: XCTestCase {
             XCTAssertEqual(playH, expH, "case \(label): playback height")
             // Acceptance: .wide plays landscape under upright hold; all other
             // shapes play portrait or square.
-            if shape.canonicalShape == .wide {
+            if shape.canonicalShape == .wide && bufH > bufW {
                 XCTAssertGreaterThanOrEqual(
                     playW, playH,
                     "case \(label): .wide upright must play landscape or square"

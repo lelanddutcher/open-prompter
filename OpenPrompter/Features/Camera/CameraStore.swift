@@ -952,9 +952,17 @@ final class CameraStore {
         preferredFPS: Double,
         userAspect: RecordingAspect = .openGate
     ) -> OpenGateChoice? {
-        let summaries: [(format: AVCaptureDevice.Format, descriptor: FormatDescriptor)] = formats.map { format in
-            Self.summarize(format)
-        }
+        // Only formats whose frames the HEVC writer can take. At 60 fps the
+        // largest dynamic-aspect front format on iPhone 17 Pro Max delivers
+        // packed 'btp2' frames regardless of the data output's 420f request;
+        // the writer fails after the first frames with -11800 / -12905
+        // (kVTPixelTransferNotSupportedErr). Field report + device repro,
+        // 2026-12-14. Falls back to every format if none qualify.
+        let recordable = formats.filter { Self.isRecordablePixelFormat($0.formatDescription) }
+        let summaries: [(format: AVCaptureDevice.Format, descriptor: FormatDescriptor)] =
+            (recordable.isEmpty ? formats : recordable).map { format in
+                Self.summarize(format)
+            }
         guard let pick = pickOpenGateFormat(
             descriptors: summaries.map { $0.descriptor },
             preferredFPS: preferredFPS,
@@ -967,6 +975,17 @@ final class CameraStore {
         // The raw aspect string is stored verbatim; the typed accessor
         // (`OpenGateChoice.dynamicAspect`) gates on iOS 26 at read time.
         return OpenGateChoice(format: format, dynamicAspectRaw: pick.dynamicAspectRaw)
+    }
+
+    /// 8-bit 4:2:0 YUV (video or full range): what the data output asks for
+    /// and what the writer's pixel transfer and HEVC encoder accept.
+    nonisolated static func isRecordablePixelFormat(_ description: CMFormatDescription) -> Bool {
+        isRecordablePixelFormat(subtype: CMFormatDescriptionGetMediaSubType(description))
+    }
+
+    nonisolated static func isRecordablePixelFormat(subtype: FourCharCode) -> Bool {
+        subtype == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            || subtype == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
     }
 
     /// Summarize an AVCaptureDevice.Format into the pure FormatDescriptor.

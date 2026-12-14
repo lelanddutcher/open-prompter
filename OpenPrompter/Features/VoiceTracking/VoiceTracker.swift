@@ -342,6 +342,14 @@ final class VoiceTracker {
         preferredLanguages: [String] = Locale.preferredLanguages,
         supportsOnDevice: (Locale) -> Bool = { SFSpeechRecognizer(locale: $0)?.supportsOnDeviceRecognition ?? false }
     ) -> Locale {
+        #if DEBUG
+        // `-voiceLocale en-IN`: force a recognizer locale to reproduce a
+        // missing on-device model on a test phone.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-voiceLocale"), i + 1 < args.count {
+            return Locale(identifier: args[i + 1])
+        }
+        #endif
         let fallback = Locale(identifier: "en-US")
         let english = preferredLanguages
             .map { Locale(identifier: $0) }
@@ -392,6 +400,9 @@ final class VoiceTracker {
     /// locale.
     @discardableResult
     func start() -> Bool {
+        #if DEBUG
+        defer { VoiceTracker.debugEvents.append("start -> active=\(isActive) reason=\(lastFailureReason ?? "nil") auth=\(authorization)") }
+        #endif
         refreshAuthorization()
         guard authorization == .authorized else { return false }
         guard aligner != nil else { return false }
@@ -499,6 +510,10 @@ final class VoiceTracker {
     /// invisible to the user (§6.2 seamless fallback). No-op if we're no
     /// longer active or already on the SF backend.
     private func fallBackToSFBackend() {
+        #if DEBUG
+        VoiceTracker.debugEvents.append("\(String(format: "%.2f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000))) unavailable -> SF fallback")
+        #endif
+
         guard isActive else { return }
         // Only the analyzer backend fires onUnavailable; if the current
         // backend is already SF (or gone), there's nothing to swap.
@@ -521,6 +536,9 @@ final class VoiceTracker {
     /// re-arm so tracking continues seamlessly across the recognizer's
     /// ~30-60s natural stop. Only a hard error deactivates.
     private func handleBackendFinal() {
+        #if DEBUG
+        VoiceTracker.debugEvents.append("\(String(format: "%.2f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000))) final (active=\(isActive))")
+        #endif
         tearDownRecognition()
         if isActive {
             // Re-arm. start() rebuilds the backend, engine, and task.
@@ -560,6 +578,10 @@ final class VoiceTracker {
     }
 
     private func handleBackendError(_ reason: String) {
+        #if DEBUG
+        VoiceTracker.debugEvents.append("\(String(format: "%.2f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000))) error: \(reason)")
+        #endif
+
         if let current = speechBackend, !(current is SFSpeechBackend) {
             fallBackToSFBackend()
             return
@@ -572,6 +594,11 @@ final class VoiceTracker {
         lastFailureReason = Self.userFacingMessage(forBackendError: reason)
         voiceLogTracker.error("voice deactivated: \(reason, privacy: .public)")
     }
+
+    #if DEBUG
+    /// Voice lifecycle trail for the on-device soak (`-soakVoiceSeconds`).
+    static var debugEvents: [String] = []
+    #endif
 
     /// Why voice tracking last refused to run, or nil if it has not failed
     /// this session. Set on a hard backend failure and cleared on a

@@ -27,6 +27,22 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: routeKey)
+        // `userFacingError` was set by voice, folder and remote failures but
+        // never displayed, so those failures were silent: voice tracking
+        // "started then stopped" with its reason (e.g. no on-device speech
+        // model for the language) recorded and never shown. Field report
+        // 2026-12-14.
+        .alert(
+            "Open Prompter",
+            isPresented: Binding(
+                get: { state.userFacingError != nil },
+                set: { if !$0 { state.userFacingError = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { state.userFacingError = nil }
+        } message: {
+            Text(state.userFacingError ?? "")
+        }
     }
 
     private var routeKey: String {

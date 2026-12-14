@@ -581,8 +581,7 @@ struct TeleprompterView: View {
         }
         .task { await vm.load() }
         #if DEBUG
-        .task { await RecordingSoak.run(appState: appState, vm: vm) }
-        .task { await LongScriptProbe.run(appState: appState, vm: vm) }
+        .task { await runDebugHarness() }
         #endif
         // 2.0.6: bootstrap the camera session on prompter open so a
         // fresh launch with `cameraStyle = .pip` shows a live preview
@@ -1804,6 +1803,22 @@ struct TeleprompterView: View {
         let window: ClosedRange<Int>? = last >= first ? first...last : nil
         if window != drawnBlocks { drawnBlocks = window }
     }
+
+    #if DEBUG
+    /// DEBUG launch-arg harnesses (recording soak, voice soak, long-script
+    /// probe). One `.task` so the body stays cheap to type-check.
+    private func runDebugHarness() async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await RecordingSoak.run(appState: appState, vm: vm) }
+            group.addTask { await LongScriptProbe.run(appState: appState, vm: vm) }
+            group.addTask {
+                for await _ in NotificationCenter.default.notifications(named: .soakToggleVoice) {
+                    await MainActor.run { handleVoiceTap() }
+                }
+            }
+        }
+    }
+    #endif
 
     /// DEBUG probe stands in for a finger; nothing else sets it.
     private static var probeHoldsLikeAFinger: Bool {

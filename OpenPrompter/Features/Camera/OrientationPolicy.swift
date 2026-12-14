@@ -429,12 +429,17 @@ enum OrientationPolicy {
                 // pass-13d/e (which gave upside-down per user 2026-05-04).
                 return CGAffineTransform(rotationAngle: .pi / 2)
             case .landscape, .square:
-                // Defensive — not hit on iPhone 17 + iOS 26.3.1 for the
-                // current swap mapping, but kept for hardware classes that
-                // may produce non-portrait buffers for ratio9x16. Identity
-                // is the conservative default; revisit per-device if a user
-                // hits this path with rotated content.
-                return .identity
+                // HIT at 60 fps (2026-12-14): no dynamic-aspect format covers
+                // 60 fps, so 16:9 lands on the native 3840×2160 format, which
+                // delivers LANDSCAPE buffers with sensor-natural pixels —
+                // the same pixels the portrait-intent branch below rotates
+                // +π/2 for. Identity here saved sideways footage (field
+                // report: upright hold, 4K 16:9 60 fps → face turned 90° in
+                // a landscape frame). Verified on iPhone 17 Pro Max iOS 27.3:
+                // the 60 fps buffer turned +π/2 matches the verified open-gate
+                // take's orientation. Held upright this yields tall 9:16
+                // playback; held sideways the hold delta turns it wide.
+                return CGAffineTransform(rotationAngle: .pi / 2)
             }
         }
         // Portrait intent

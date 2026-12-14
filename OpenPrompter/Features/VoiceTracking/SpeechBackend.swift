@@ -211,7 +211,18 @@ final class SFSpeechBackend: SpeechBackend {
         guard format.sampleRate > 0 else { return false }
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak request] buffer, _ in
             request?.append(buffer)
+            #if DEBUG
+            SFSpeechBackend.debugTapBuffers += 1
+            if let ch = buffer.floatChannelData?[0] {
+                var peak: Float = 0
+                for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(ch[i])) }
+                SFSpeechBackend.debugTapPeak = max(SFSpeechBackend.debugTapPeak, peak)
+            }
+            #endif
         }
+        #if DEBUG && os(iOS)
+        SFSpeechBackend.debugTapFormat = "\(format.sampleRate) Hz x\(format.channelCount) route=\(AVAudioSession.sharedInstance().currentRoute.inputs.map(\.portName).joined(separator: ","))"
+        #endif
         do {
             try engine.start()
         } catch {
@@ -221,6 +232,12 @@ final class SFSpeechBackend: SpeechBackend {
         self.audioEngine = engine
         return true
     }
+
+    #if DEBUG
+    nonisolated(unsafe) static var debugTapBuffers = 0
+    nonisolated(unsafe) static var debugTapPeak: Float = 0
+    nonisolated(unsafe) static var debugTapFormat = ""
+    #endif
 
     func stop() {
         recognitionRequest?.endAudio()

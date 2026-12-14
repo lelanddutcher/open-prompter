@@ -158,6 +158,56 @@ final class SmokeUITests: XCTestCase {
         return (before, after, later)
     }
 
+    // MARK: - New script name
+
+    /// Next stays disabled until a name is typed (the placeholder is not a name).
+    func testNewScriptNextNeedsAName() {
+        // Library on the app's own scripts folder (what paste / start typing
+        // adopts), as in the field report.
+        let app = launchApp(extraArguments: ["-pref.usesAppScriptsFolder", "YES"])
+        let newButton = app.buttons["library.new"]
+        guard newButton.waitForExistence(timeout: timeout) else {
+            XCTFail("new-script button missing (identifier library.new)"); return
+        }
+        newButton.tap()
+        let newScript = app.buttons["New Script…"]
+        if newScript.waitForExistence(timeout: 3) { newScript.tap() }
+        let alert = app.alerts["Name your script"]
+        XCTAssertTrue(alert.waitForExistence(timeout: timeout))
+        XCTAssertFalse(alert.buttons["Next"].isEnabled, "Next must be disabled with an empty name")
+        alert.textFields.firstMatch.typeText("my-take")
+        XCTAssertTrue(alert.buttons["Next"].isEnabled)
+        alert.buttons["Cancel"].tap()
+    }
+
+    // MARK: - Error alert
+
+    /// A failure message must reach the user. Voice tracking with a language
+    /// whose on-device model is missing used to start, stop and say nothing.
+    /// (Simulator: forcing an unsupported recognizer locale fails at start.)
+    func testVoiceFailureShowsAnAlert() {
+        let app = launchApp(extraArguments: ["-autoDemo", "-voiceLocale", "zz-ZZ", "-pref.voice.useSpeechAnalyzer", "NO"])
+        assertPrompterShowsDemo(app)
+        let voice = app.buttons["Start voice tracking"]
+        XCTAssertTrue(voice.waitForExistence(timeout: timeout))
+        voice.tap()
+        allowSystemPromptsIfAny(app)
+        let alert = app.alerts["Open Prompter"]
+        XCTAssertTrue(alert.waitForExistence(timeout: timeout), "voice failure produced no visible message")
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: timeout))
+    }
+
+    /// Speech / microphone permission prompts belong to SpringBoard.
+    private func allowSystemPromptsIfAny(_ app: XCUIApplication) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<3 {
+            let allow = springboard.buttons["Allow"]
+            let ok = springboard.buttons["OK"]
+            if allow.waitForExistence(timeout: 2) { allow.tap() } else if ok.exists { ok.tap() } else { break }
+        }
+    }
+
     // MARK: - Helpers
 
     private func assertPrompterShowsDemo(_ app: XCUIApplication) {

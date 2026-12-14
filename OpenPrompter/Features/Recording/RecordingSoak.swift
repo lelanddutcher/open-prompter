@@ -42,6 +42,10 @@ enum RecordingSoak {
         ProcessInfo.processInfo.arguments.contains("-soakDisableMarkerNudge")
     }
 
+    /// First recorded frame's buffer size, pixel format, encoder output size
+    /// and the camera format, written by the writer setup.
+    nonisolated(unsafe) static var firstFrameInfo: String?
+
     static var requestedSeconds: Int? {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-soakRecordSeconds"), i + 1 < args.count,
@@ -62,7 +66,48 @@ enum RecordingSoak {
 
     // MARK: Driver
 
+    /// `-soakVoiceSeconds N`: tap the real Voice button (same handler as the
+    /// UI) and log whether voice tracking stays active, with the backend's
+    /// lifecycle events, for N seconds. No recording.
+    static var voiceSeconds: Int? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-soakVoiceSeconds"), i + 1 < args.count,
+              let n = Int(args[i + 1]), n > 0 else { return nil }
+        return n
+    }
+
+    static func runVoice(appState: AppState) async {
+        guard let seconds = voiceSeconds else { return }
+        try? await Task.sleep(for: .seconds(5))
+        VoiceTracker.debugEvents = []
+        NotificationCenter.default.post(name: .soakToggleVoice, object: nil)
+        var samples: [[String: Any]] = []
+        for t in 0...seconds {
+            let tracker = appState.voiceTracker
+            samples.append([
+                "t": t, "active": tracker.isActive,
+                "reason": tracker.lastFailureReason ?? NSNull(),
+                "userFacingError": appState.userFacingError ?? NSNull(),
+                "audioLevel": Double(tracker.audioLevel),
+                "heard": tracker.lastTranscription,
+                "tapBuffers": SFSpeechBackend.debugTapBuffers,
+                "tapPeak": Double(SFSpeechBackend.debugTapPeak),
+                "tapFormat": SFSpeechBackend.debugTapFormat
+            ])
+            SFSpeechBackend.debugTapPeak = 0
+            let report: [String: Any] = ["os": ProcessInfo.processInfo.operatingSystemVersionString,
+                                         "events": VoiceTracker.debugEvents, "samples": samples]
+            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("VoiceSoak.json")
+            if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: url, options: .atomic)
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
     static func run(appState: AppState, vm: PrompterViewModel) async {
+        if voiceSeconds != nil { await runVoice(appState: appState); return }
         guard let seconds = requestedSeconds else { return }
         Prefs.recordingCountdown = "off"
         // Let the camera session and layout settle.
@@ -153,6 +198,7 @@ enum RecordingSoak {
             "fps": Prefs.recordingFramerate,
             "markerNudgeDisabled": markerNudgeDisabled,
             "doubleJumpEvery": doubleJumpEvery ?? 0,
+            "firstFrame": firstFrameInfo ?? NSNull(),
             "metadataTrackPref": Prefs.recordingMarkerMetadataTrack,
             "finalPhase": finalPhase,
             "samples": samples
@@ -191,6 +237,10 @@ enum RecordingSoak {
         uname(&u)
         return withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
+}
+
+extension Notification.Name {
+    static let soakToggleVoice = Notification.Name("app.openprompter.soakToggleVoice")
 }
 
 private extension Double {

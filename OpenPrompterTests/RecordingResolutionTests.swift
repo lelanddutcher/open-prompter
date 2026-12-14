@@ -7,6 +7,7 @@
 //
 
 import XCTest
+import CoreVideo
 @testable import OpenPrompter
 
 final class RecordingResolutionTests: XCTestCase {
@@ -47,6 +48,16 @@ final class RecordingResolutionTests: XCTestCase {
         let odd = RecordingResolution.hd1080.outputDimensions(width: 3001, height: 1333)
         XCTAssertEqual(odd.width % 2, 0)
         XCTAssertEqual(odd.height % 2, 0)
+    }
+
+    /// The 60 fps open-gate format on iPhone 17 Pro Max delivers packed
+    /// 'btp2' frames the writer cannot encode (-12905). Only 8-bit 4:2:0 YUV
+    /// formats may be selected.
+    func testOnlyYUV420FormatsAreRecordable() {
+        XCTAssertTrue(CameraStore.isRecordablePixelFormat(subtype: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))
+        XCTAssertTrue(CameraStore.isRecordablePixelFormat(subtype: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange))
+        let btp2: FourCharCode = 0x62747032   // 'btp2'
+        XCTAssertFalse(CameraStore.isRecordablePixelFormat(subtype: btp2))
     }
 
     func testCapPreservesBufferShape() {

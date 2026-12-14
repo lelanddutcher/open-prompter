@@ -104,7 +104,11 @@ struct LibraryView: View {
                 TextField("launch-announcement", text: $newScriptName)
                     .noAutocapitalization()
                     .autocorrectionDisabled()
+                // Disabled until a name is typed: the grey placeholder
+                // looks like a filled-in name, and tapping Next on it led
+                // straight to "Couldn't create script" (field report).
                 Button("Next") { chooseTemplate() }
+                    .disabled(newScriptName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("A new .md file will be created in your folder.")
