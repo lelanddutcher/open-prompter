@@ -183,6 +183,14 @@ final class CameraStore {
     /// Read-only via `requestedDynamicAspectRaw`.
     nonisolated(unsafe) private var _requestedDynamicAspectRaw: String?
 
+    /// The dynamic aspect applied to the running capture, for the writer
+    /// (which runs off the main actor and holds no store reference).
+    nonisolated(unsafe) static var captureDynamicAspectRaw: String?
+
+    /// True when the phone was sideways (capture delta ±90°) the last time
+    /// the strip choice ran. Written on main, read on `sessionQueue`.
+    nonisolated(unsafe) private var _stripSideways = false
+
     /// Read-only mirror of the last requested dynamic aspect ratio (raw
     /// string). RecordingSession reads this to compute post-reshape dims.
     nonisolated var requestedDynamicAspectRaw: String? {
@@ -257,6 +265,92 @@ final class CameraStore {
         // claim `.camera` there for as long as the session runs.
         session.automaticallyConfiguresApplicationAudioSession = false
         #endif
+        rotationBox.addAngleObserver(self) { [weak self] in
+            MainActor.assumeIsolated { self?.rotationChangedForStrip() }
+        }
+    }
+
+    /// 60 fps strip switching (3.5.1). Where the camera has no full-sensor
+    /// format at the chosen rate (iPhone 17 family at 60 fps), it offers two
+    /// native 16:9 strips at right angles: 3840×2160 and 2160×3840. Both
+    /// carry sensor-natural pixels. The strip that matches the picked shape
+    /// for the current hold gives the full-resolution file; the other one
+    /// would be cropped to ~1214p. So when the phone turns, and no take is
+    /// running, swap the strip. A take started before the swap lands is
+    /// still the right shape — the frame plan crops it.
+    private func rotationChangedForStrip() {
+        let delta = OrientationPolicy.normalizedDeltaDegrees(rotationBox.captureDeltaDegrees)
+        let sideways = abs(delta) == 90
+        guard sideways != _stripSideways else { return }
+        _stripSideways = sideways
+        guard isSessionRunning, !suppressDeviceWork else { return }
+        sessionQueue.async { [weak self] in
+            guard let self,
+                  self._videoDataOutput?.sampleBufferDelegate == nil,   // not mid-take
+                  let device = self.currentInput?.device else { return }
+            let rate = Self.effectiveFramerate()
+            guard let base = Self.selectOpenGateFormat(
+                from: device.formats, preferredFPS: Double(rate.fps), userAspect: OrientationPolicy.captureShape
+            ) else { return }
+            let target = Self.stripFormat(in: device.formats, base: base, fps: Double(rate.fps), sideways: sideways) ?? base.format
+            guard target !== device.activeFormat else { return }
+            Self.captureDynamicAspectRaw = target === base.format ? base._dynamicAspectRaw : nil
+            self.session.beginConfiguration()
+            do {
+                try device.lockForConfiguration()
+                device.activeFormat = target
+                device.activeVideoMinFrameDuration = rate.frameDuration
+                device.activeVideoMaxFrameDuration = rate.frameDuration
+                device.unlockForConfiguration()
+            } catch {}
+            self.session.commitConfiguration()
+            Task { @MainActor in self.sessionConfigurationVersion &+= 1 }
+        }
+    }
+
+    /// The native 16:9 strip to capture for the stored shape and a hold, or
+    /// nil to keep the open-gate pick. Only on a square-sensor camera whose
+    /// open-gate pick at this rate is a fixed strip (no dynamic aspect).
+    nonisolated static func stripFormat(
+        in formats: [AVCaptureDevice.Format],
+        base: OpenGateChoice,
+        fps: Double,
+        sideways: Bool
+    ) -> AVCaptureDevice.Format? {
+        guard base._dynamicAspectRaw == nil else { return nil }
+        let shape = (RecordingAspect(rawValue: Prefs.recordingAspect) ?? .default).canonicalShape
+        let recordable = formats.filter { isRecordablePixelFormat($0.formatDescription) }
+        let summaries = recordable.map { summarize($0) }
+        guard let index = stripFormatIndex(
+            descriptors: summaries.map(\.descriptor), fps: fps, shape: shape, sideways: sideways
+        ) else { return nil }
+        return summaries[index].format
+    }
+
+    /// PURE strip choice. Sensor-natural pixels are turned +90° for an
+    /// upright hold, so a PORTRAIT-shaped buffer plays wide upright and
+    /// tall sideways. Verified on iPhone 17 Pro Max (2026-12-14): the
+    /// 2160×3840 @60 format turned +90° is an upright wide view; the
+    /// 3840×2160 one turned +90° is the tall centre strip.
+    nonisolated static func stripFormatIndex(
+        descriptors: [FormatDescriptor],
+        fps: Double,
+        shape: RecordingAspect,
+        sideways: Bool
+    ) -> Int? {
+        guard let aspect = shape.deliveredAspect, aspect.width != aspect.height else { return nil }
+        // Square-sensor cameras only: the strips' pixel orientation is
+        // verified there and nowhere else.
+        guard descriptors.contains(where: { $0.width > 0 && $0.width == $0.height }) else { return nil }
+        let wantsWide = aspect.width > aspect.height
+        let wantsPortraitBuffer = wantsWide != sideways
+        let matches = descriptors.enumerated().filter { _, d in
+            isNativeSixteenByNine(d)
+                && !d.supportsDynamicAspectRatios
+                && (d.height > d.width) == wantsPortraitBuffer
+                && d.frameRateRanges.contains { fps >= $0.min - 0.01 && fps <= $0.max + 0.01 }
+        }
+        return matches.max { $0.element.width * $0.element.height < $1.element.width * $1.element.height }?.offset
     }
 
     /// The video device currently attached to the session, if any. Read by
@@ -699,7 +793,7 @@ final class CameraStore {
         // the camera.
         let framerate = Self.effectiveFramerate()
         let fps = Double(framerate.fps)
-        guard let choice = Self.selectOpenGateFormat(
+        guard let selected = Self.selectOpenGateFormat(
             from: device.formats,
             preferredFPS: fps,
             userAspect: OrientationPolicy.captureShape
@@ -712,6 +806,26 @@ final class CameraStore {
             return
         }
 
+        var choice = selected
+        if let strip = Self.stripFormat(in: device.formats, base: selected, fps: fps, sideways: _stripSideways) {
+            choice = OpenGateChoice(format: strip, dynamicAspectRaw: nil)
+        }
+        #if DEBUG
+        // `-forceCaptureFormat 2160x3840`: probe a specific 4:2:0 format at
+        // the configured rate (no dynamic aspect). Diagnostics only.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-forceCaptureFormat"), i + 1 < args.count {
+            let want = args[i + 1]
+            if let forced = device.formats.first(where: { f in
+                let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+                return "\(d.width)x\(d.height)" == want
+                    && Self.isRecordablePixelFormat(f.formatDescription)
+                    && f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= fps - 0.01 }
+            }) {
+                choice = OpenGateChoice(format: forced, dynamicAspectRaw: nil)
+            }
+        }
+        #endif
         do {
             try device.lockForConfiguration()
             device.activeFormat = choice.format
@@ -727,6 +841,7 @@ final class CameraStore {
             } else {
                 _requestedDynamicAspectRaw = nil
             }
+            Self.captureDynamicAspectRaw = _requestedDynamicAspectRaw
             #else
             _requestedDynamicAspectRaw = nil
             #endif

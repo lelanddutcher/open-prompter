@@ -444,7 +444,8 @@ enum RecordingSelfTest {
             bufferHeight: captureDims.height,
             mirrored: Prefs.recordingMirrorVideo,
             resolution: RecordingResolution(rawValue: UserDefaults.standard.string(
-                forKey: PrefKey.recordingResolution.rawValue) ?? "") ?? .default
+                forKey: PrefKey.recordingResolution.rawValue) ?? "") ?? .default,
+            portraitPixelsAreUpright: RecordingSession.isUprightReshape(CameraStore.captureDynamicAspectRaw)
         )
         _ = bufferShape
         let expectedTransform = plan.transform

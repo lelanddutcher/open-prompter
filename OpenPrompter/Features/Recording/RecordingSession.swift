@@ -739,6 +739,12 @@ final class RecordingSession {
         state.micUnavailableForThisTake = !micAttached
     }
 
+    /// Dynamic aspects that reshape into a portrait container with
+    /// device-upright pixels.
+    nonisolated static func isUprightReshape(_ raw: String?) -> Bool {
+        raw == "AVCaptureAspectRatio9x16" || raw == "AVCaptureAspectRatio3x4"
+    }
+
     /// Build the AVAssetWriter on the recordingQueue using the actual buffer
     /// dimensions from the first sample. Called once, on the first video
     /// sample buffer, from `appendSampleBuffer`. Returns the writer + inputs
@@ -785,7 +791,8 @@ final class RecordingSession {
             bufferWidth: writerWidth,
             bufferHeight: writerHeight,
             mirrored: Prefs.recordingMirrorVideo,
-            resolution: resolution
+            resolution: resolution,
+            portraitPixelsAreUpright: Self.isUprightReshape(CameraStore.captureDynamicAspectRaw)
         )
         let output = (width: plan.encodedWidth, height: plan.encodedHeight)
 
