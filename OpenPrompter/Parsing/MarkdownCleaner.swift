@@ -58,6 +58,11 @@ enum MarkdownCleaner {
         // index. `Markup.format()` gives the source without perturbing the
         // visitor, so cue detection is decoupled from the stripping pipeline.
         var markerCues: [Int: String?] = [:]
+        // A cue on a line of its own (`[MARK: Reveal]`) leaves no block once
+        // stripped. Carry it to the next block instead of dropping it — the
+        // marker then fires as that block reaches the eye-line, which is the
+        // moment the writer pointed at.
+        var pendingCue: String??
         for section in pool {
             let document = Document(parsing: section)
             var visitor = ScriptVisitor(rules: rules)
@@ -69,8 +74,15 @@ enum MarkdownCleaner {
                 // typically yields one block; when it yields several (a list),
                 // the cue anchors to the first — the mark fires when that
                 // block crosses the eye-line, which is the node's entry point.
-                if let cue, blocks.count > startIndex {
-                    markerCues[startIndex] = cue
+                if blocks.count > startIndex {
+                    if let cue {
+                        markerCues[startIndex] = cue
+                    } else if let carried = pendingCue {
+                        markerCues[startIndex] = carried
+                    }
+                    pendingCue = nil
+                } else if let cue {
+                    pendingCue = cue
                 }
             }
         }
