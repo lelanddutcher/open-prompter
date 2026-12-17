@@ -113,6 +113,10 @@ final class RotationCoordinatorBox {
     /// `nil` until the app has been seen upright at least once.
     private(set) var referenceCaptureDegrees: CGFloat?
 
+    /// True while `referencePreviewDegrees` was derived from the interface
+    /// hold (no portrait seen with this layer) rather than measured upright.
+    private(set) var previewReferenceIsDerived = false
+
     /// True while a preview layer is attached AND in a view hierarchy.
     private(set) var hasPreviewLayer: Bool = false
 
@@ -143,7 +147,10 @@ final class RotationCoordinatorBox {
         if let forced = Self.forcedCaptureDelta { return forced }
         if FakeCamera.isEnabled { return FakeCamera.captureDelta() }
         #endif
-        guard isBound, let reference = referenceCaptureDegrees else { return 0 }
+        guard isBound else { return 0 }
+        // No portrait capture reference yet (launched sideways): the preview
+        // delta answers the same question, from a hold-derived reference.
+        guard let reference = referenceCaptureDegrees else { return previewDeltaDegrees }
         let own = OrientationPolicy.normalizedDeltaDegrees(liveCaptureDegrees - reference)
         if own != 0 { return own }
 
@@ -266,6 +273,7 @@ final class RotationCoordinatorBox {
         // half — the previous reference was measured against a layer that no
         // longer exists. The capture reference is layer-independent and stays.
         referencePreviewDegrees = nil
+        previewReferenceIsDerived = false
         rebuildCoordinator()
     }
 
@@ -278,6 +286,7 @@ final class RotationCoordinatorBox {
         boundLayer = nil
         hasPreviewLayer = false
         referencePreviewDegrees = nil
+        previewReferenceIsDerived = false
         rebuildCoordinator()
     }
 
@@ -363,18 +372,7 @@ final class RotationCoordinatorBox {
         let previousCaptureDelta = captureDeltaDegrees
         let previousPreviewDelta = previewDeltaDegrees
 
-        livePreviewDegrees = preview
-        liveCaptureDegrees = capture
-
-        if Self.interfaceIsPortrait() {
-            referenceCaptureDegrees = capture
-            // Only trust a preview reference measured against a layer that is
-            // actually on screen; otherwise the coordinator's documented 0°
-            // would be latched as a real zero point.
-            if hasPreviewLayer {
-                referencePreviewDegrees = preview
-            }
-        }
+        latch(preview: preview, capture: capture, holdDegrees: Self.interfaceHoldDegrees())
 
         #if DEBUG
         if captureDeltaDegrees != previousCaptureDelta || previewDeltaDegrees != previousPreviewDelta {
@@ -387,6 +385,50 @@ final class RotationCoordinatorBox {
         #endif
 
         notifyAngleObservers()
+    }
+
+    /// THE LATCH. Portrait interface: both references re-latch to the live
+    /// angles (delta exactly 0). Sideways with NO preview reference — the app
+    /// was launched sideways, or a fresh preview layer attached while sideways
+    /// — the reference is derived from the interface hold instead, so the
+    /// first sideways take is corrected rather than recorded 90° off (field
+    /// device run 2026-12-17: launched in landscape, every file and the
+    /// preview came out sideways). Hold signs measured on iPhone 17 Pro Max /
+    /// iOS 27: interface landscapeRight = +90° preview delta.
+    ///
+    /// Only the PREVIEW reference is derived. The capture angle is pinned at
+    /// its portrait value on that device, so a derived capture reference
+    /// would freeze one sign for both sideways holds; an absent capture
+    /// reference falls back to the preview delta instead.
+    private func latch(preview: CGFloat, capture: CGFloat, holdDegrees: CGFloat) {
+        livePreviewDegrees = preview
+        liveCaptureDegrees = capture
+        if holdDegrees == 0 {
+            referenceCaptureDegrees = capture
+            // Only trust a preview reference measured against a layer that is
+            // actually on screen; otherwise the coordinator's documented 0°
+            // would be latched as a real zero point.
+            if hasPreviewLayer {
+                referencePreviewDegrees = preview
+                previewReferenceIsDerived = false
+            }
+        } else if hasPreviewLayer, holdDegrees.isFinite,
+                  referencePreviewDegrees == nil || previewReferenceIsDerived {
+            // Re-derived on every sideways update until a real portrait
+            // latch exists, so a stale first angle cannot stick.
+            referencePreviewDegrees = OrientationPolicy.normalizedConnectionAngle(preview - holdDegrees)
+            previewReferenceIsDerived = true
+        }
+    }
+
+    /// The interface hold as a signed quarter turn: 0 portrait, +90
+    /// landscapeRight, -90 landscapeLeft.
+    private static func interfaceHoldDegrees() -> CGFloat {
+        switch OrientationPolicy.currentPhysicalHold() {
+        case .landscapeRight: return 90
+        case .landscapeLeft: return -90
+        default: return 0
+        }
     }
 
     private func notifyAngleObservers() {
@@ -407,13 +449,11 @@ final class RotationCoordinatorBox {
     /// AVFoundation. `interfacePortrait` stands in for the live interface
     /// orientation so a unit test can walk portrait → landscape → portrait
     /// deterministically on a simulator that cannot rotate a camera.
-    func _testSetAngles(preview: CGFloat, capture: CGFloat, interfacePortrait: Bool) {
-        livePreviewDegrees = preview
-        liveCaptureDegrees = capture
-        if interfacePortrait {
-            referenceCaptureDegrees = capture
-            if hasPreviewLayer { referencePreviewDegrees = preview }
-        }
+    /// `sidewaysHold` is the interface hold for a non-portrait observation
+    /// (+90 landscapeRight, -90 landscapeLeft); `nil` models an unknown hold.
+    func _testSetAngles(preview: CGFloat, capture: CGFloat, interfacePortrait: Bool, sidewaysHold: CGFloat? = nil) {
+        latch(preview: preview, capture: capture,
+              holdDegrees: interfacePortrait ? 0 : (sidewaysHold ?? .nan))
         notifyAngleObservers()
     }
 

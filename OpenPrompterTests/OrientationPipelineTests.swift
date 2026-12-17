@@ -719,12 +719,57 @@ final class RotationCoordinatorBoxTests: XCTestCase {
         XCTAssertEqual(box.captureDeltaDegrees, 0)
         XCTAssertEqual(box.previewDeltaDegrees, 0)
 
-        // Even after a sideways observation, with no portrait reference we
-        // must NOT invent one.
+        // A sideways observation with an UNKNOWN hold must not invent one.
         box._testSetAngles(preview: 180, capture: 0, interfacePortrait: false)
         XCTAssertFalse(box.isCalibrated)
         XCTAssertEqual(box.captureDeltaDegrees, 0)
         XCTAssertEqual(box.previewDeltaDegrees, 0)
+    }
+
+    // MARK: - Launched sideways (device framing run, 2026-12-17)
+    //
+    // Launched in landscape, the box never saw portrait, published 0 and
+    // every take (file AND preview) came out 90° off. Sideways with no
+    // portrait reference, the hold now comes from the interface orientation.
+
+    func testLaunchedSidewaysCorrectsFromTheInterfaceHold() {
+        let box = makeBox()
+        box._testSetAngles(preview: 180, capture: 90, interfacePortrait: false, sidewaysHold: 90)
+        XCTAssertEqual(box.previewDeltaDegrees, 90)
+        XCTAssertEqual(box.captureDeltaDegrees, 90, "no capture reference: adopt the preview delta")
+
+        // Turning to the other side moves the preview angle 180°.
+        box._testSetAngles(preview: 0, capture: 90, interfacePortrait: false, sidewaysHold: -90)
+        XCTAssertEqual(box.previewDeltaDegrees, -90)
+        XCTAssertEqual(box.captureDeltaDegrees, -90)
+    }
+
+    func testLaunchedSidewaysLeftIsTheOppositeSign() {
+        let box = makeBox()
+        box._testSetAngles(preview: 0, capture: 90, interfacePortrait: false, sidewaysHold: -90)
+        XCTAssertEqual(box.captureDeltaDegrees, -90)
+    }
+
+    /// A stale first angle must not stick: until portrait is seen, every
+    /// sideways update re-derives, so the delta is the interface hold.
+    func testDerivedReferenceTracksUntilPortraitIsSeen() {
+        let box = makeBox()
+        box._testSetAngles(preview: 0, capture: 90, interfacePortrait: false, sidewaysHold: 90)
+        box._testSetAngles(preview: 180, capture: 90, interfacePortrait: false, sidewaysHold: 90)
+        XCTAssertEqual(box.previewDeltaDegrees, 90)
+    }
+
+    /// Once portrait is seen, the measured reference wins and the old
+    /// difference rule applies unchanged.
+    func testPortraitLatchReplacesTheDerivedReference() {
+        let box = makeBox()
+        box._testSetAngles(preview: 180, capture: 90, interfacePortrait: false, sidewaysHold: 90)
+        box._testSetAngles(preview: 90, capture: 90, interfacePortrait: true)
+        XCTAssertEqual(box.captureDeltaDegrees, 0)
+        XCTAssertEqual(box.previewDeltaDegrees, 0)
+        XCTAssertFalse(box.previewReferenceIsDerived)
+        box._testSetAngles(preview: 180, capture: 90, interfacePortrait: false, sidewaysHold: 90)
+        XCTAssertEqual(box.captureDeltaDegrees, 90)
     }
 
     // MARK: - The capture→preview fallback (3.1, device-driven)
