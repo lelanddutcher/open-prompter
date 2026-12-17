@@ -76,6 +76,8 @@ struct PipTile: View {
     var onPromote: (() -> Void)? = nil
 
     @State private var size: PipSize
+    /// Read so the tile re-shapes the moment the aspect changes in Settings.
+    @AppStorage(PrefKey.recordingAspect.rawValue) private var aspectRaw: String = "openGate"
     /// Normalized 0..1 absolute position of the tile center. Persisted to
     /// prefs on every release so the tile remembers where the user dropped
     /// it across launches.
@@ -167,6 +169,32 @@ struct PipTile: View {
         }
     }
 
+    // MARK: - Shape
+
+    /// Width ÷ height of the file for the current shape and hold; the old
+    /// 3:4 tile until the camera reports its frame size.
+    private var deliveredAspect: CGFloat {
+        _ = aspectRaw
+        return store.deliveredPreviewAspect ?? (PipSize.medium.dimensions.width / PipSize.medium.dimensions.height)
+    }
+
+    /// The tile for a size and file aspect: same area as the size's classic
+    /// tile, in the file's shape.
+    static func tileDimensions(size: PipSize, aspect: CGFloat) -> CGSize {
+        let area = size.dimensions.width * size.dimensions.height
+        let a = max(0.2, min(5, aspect))
+        return CGSize(width: (area * a).squareRoot().rounded(), height: (area / a).squareRoot().rounded())
+    }
+
+    /// The largest rect of `aspect` that fits in `bounds`.
+    static func fit(aspect: CGFloat, in bounds: CGSize) -> CGSize {
+        guard aspect > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
+        if bounds.width / bounds.height > aspect {
+            return CGSize(width: (bounds.height * aspect).rounded(), height: bounds.height)
+        }
+        return CGSize(width: bounds.width, height: (bounds.width / aspect).rounded())
+    }
+
     // MARK: - Sub-views
 
     /// Unified camera body — ONE structural CameraPreview that stays in
@@ -180,15 +208,21 @@ struct PipTile: View {
         in viewport: CGSize,
         safeArea: EdgeInsets
     ) -> some View {
+        // 3.5.1: the camera captures the whole sensor and the writer cuts
+        // the picked shape. The tile takes the shape of the FILE (same
+        // `RecordingFramePlan` as the writer) and fills it, so what the tile
+        // shows is exactly what is recorded. Full screen letterboxes it.
+        let aspect = deliveredAspect
         let dims = promoted
             ? CGSize(width: viewport.width, height: viewport.height)
-            : size.dimensions
+            : Self.tileDimensions(size: size, aspect: aspect)
+        let pictureDims = promoted ? Self.fit(aspect: aspect, in: viewport) : dims
         let center: CGPoint = {
             if promoted {
                 return CGPoint(x: viewport.width / 2, y: viewport.height / 2)
             }
             let resolved = resolvedCenter(
-                in: viewport, dims: size.dimensions, safeArea: safeArea
+                in: viewport, dims: Self.tileDimensions(size: size, aspect: aspect), safeArea: safeArea
             )
             return CGPoint(
                 x: resolved.x + dragOffset.width,
@@ -218,7 +252,7 @@ struct PipTile: View {
                 if store.isSessionRunning {
                     CameraPreview(
                         session: store.session,
-                        gravity: .resizeAspect,
+                        gravity: .resizeAspectFill,
                         horizontalMirror: horizontalMirror,
                         verticalMirror: verticalMirror,
                         requestedDynamicAspectRaw: store.requestedDynamicAspectRaw,
@@ -229,8 +263,18 @@ struct PipTile: View {
                 } else {
                     startingCameraPlaceholder
                 }
+                #if DEBUG
+                if FakeCamera.isEnabled { FakeCameraPreview() }
+                #endif
             }
+            .frame(width: pictureDims.width, height: pictureDims.height)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            #if DEBUG
+            // The preview as laid out, for the framing UI tests.
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+                if FakeCamera.isEnabled { FakeCameraVerifier.shared.tileFrame = frame }
+            }
+            #endif
 
             // Tile border — hidden when promoted.
             if !promoted {
@@ -295,8 +339,8 @@ struct PipTile: View {
                         // reserve threshold.
                         dragHideOpacity = Self.dragHideOpacity(
                             translation: value.translation,
-                            resolved: resolvedCenter(in: viewport, dims: size.dimensions, safeArea: safeArea),
-                            tileSize: size.dimensions,
+                            resolved: resolvedCenter(in: viewport, dims: Self.tileDimensions(size: size, aspect: deliveredAspect), safeArea: safeArea),
+                            tileSize: Self.tileDimensions(size: size, aspect: deliveredAspect),
                             viewportHeight: viewport.height,
                             chromeReserve: chromeVisible ? bottomChromeReserve : 0
                         )
@@ -307,7 +351,7 @@ struct PipTile: View {
                         onDragEnded(
                             value: value,
                             in: viewport,
-                            dims: size.dimensions,
+                            dims: Self.tileDimensions(size: size, aspect: deliveredAspect),
                             safeArea: safeArea
                         )
                         dragHideOpacity = 1.0
@@ -554,3 +598,18 @@ struct PipTile: View {
         Haptics.tap()
     }
 }
+
+#if DEBUG
+/// The fake camera's upright world, filling the tile. The real preview
+/// layer shows the centre of the frame the same way (aspect fill), so the
+/// tile's crop matches the file's.
+struct FakeCameraPreview: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) { Color.red; Color.green }
+            HStack(spacing: 0) { Color.blue; Color.yellow }
+        }
+        .accessibilityHidden(true)
+    }
+}
+#endif

@@ -141,6 +141,7 @@ final class RotationCoordinatorBox {
         // `-forceCaptureDelta 90`: act as if the phone were held sideways, to
         // verify sideways takes on a phone lying on a desk.
         if let forced = Self.forcedCaptureDelta { return forced }
+        if FakeCamera.isEnabled { return FakeCamera.captureDelta() }
         #endif
         guard isBound, let reference = referenceCaptureDegrees else { return 0 }
         let own = OrientationPolicy.normalizedDeltaDegrees(liveCaptureDegrees - reference)

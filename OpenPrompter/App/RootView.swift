@@ -32,6 +32,25 @@ struct RootView: View {
         // "started then stopped" with its reason (e.g. no on-device speech
         // model for the language) recorded and never shown. Field report
         // 2026-12-14.
+        #if DEBUG
+        .overlay(alignment: .topLeading) {
+            if FakeCamera.isEnabled {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityIdentifier("fake.verify")
+                    .accessibilityValue(FakeCameraVerifier.shared.summary)
+                GeometryReader { window in
+                    let t = FakeCameraVerifier.shared.tileFrame
+                    let w = window.frame(in: .global)
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityElement()
+                        .accessibilityIdentifier("fake.tile")
+                        .accessibilityValue("\(Int(t.minX)) \(Int(t.minY)) \(Int(t.width)) \(Int(t.height)) \(Int(w.width)) \(Int(w.height))")
+                }
+                .ignoresSafeArea()
+            }
+        }
+        #endif
         .alert(
             "Open Prompter",
             isPresented: Binding(

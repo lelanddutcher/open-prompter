@@ -718,6 +718,20 @@ final class RecordingSession {
         // session's lifetime instead of toggling per-take. Pass `.recording`
         // so this call reinforces the recording claim rather than leaving a
         // stray `.voiceTracking` claim behind when voice isn't active.
+        #if DEBUG
+        if FakeCamera.isEnabled {
+            // Synthetic frames, no microphone: feed the real writer path.
+            lock.withLock { state in
+                state.videoOutput = videoOut
+                state.audioOutput = audioOut
+            }
+            FakeCamera.shared.sink = { [weak self] sample in
+                self?.appendSampleBuffer(sample, from: videoOut)
+            }
+            state.micUnavailableForThisTake = true
+            return
+        }
+        #endif
         await ensureAudioCaptureRunning(role: .recording)
 
         // Video path: install per-take router. Cleared in `finalize`.
@@ -1133,6 +1147,9 @@ final class RecordingSession {
                     return result
                 }
                 v?.setSampleBufferDelegate(nil, queue: nil)
+                #if DEBUG
+                FakeCamera.shared.sink = nil
+                #endif
                 // Audio delegate is persistent (managed by
                 // `ensureAudioCaptureRunning`) — voice tracking can be
                 // active across recording cycles. The audio branch in
@@ -1790,6 +1807,9 @@ final class RecordingSession {
 
     private func writeToPhotos(url: URL) async -> Bool {
         if suppressDeviceWork { return true }
+        #if DEBUG
+        if FakeCamera.isEnabled { return true }   // no Photos prompt in the simulator run
+        #endif
 
         // Ask for write-only access on first attempt. PhotoKit returns
         // .authorized immediately on subsequent calls.
@@ -1832,6 +1852,9 @@ final class RecordingSession {
     // MARK: - Permission helpers
 
     private func ensureMicrophoneAccess() async -> Bool {
+        #if DEBUG
+        if FakeCamera.isEnabled { return true }   // video-only takes
+        #endif
         if suppressDeviceWork {
             // Tests run without an Info.plist mic key — bypass.
             return true

@@ -186,7 +186,10 @@ enum RecordingSoak {
         }
 
         sample("before-rec")
+        let takeStarted = Date()
         await appState.recordingSession.tapREC()
+        // What the preview tile shows during the take, for the fake-camera check.
+        let previewAspect = appState.cameraStore.deliveredPreviewAspect
         if !vm.isPlaying { vm.togglePlay() }
         for second in 0..<seconds {
             try? await Task.sleep(for: .seconds(1))
@@ -214,6 +217,28 @@ enum RecordingSoak {
         let url = writeReport(samples: samples, seconds: seconds,
                               finalPhase: "\(appState.recordingState.phase)")
         log.notice("SOAK DONE \(url.path, privacy: .public)")
+        if FakeCamera.isEnabled { await verifyFakeTake(since: takeStarted, previewAspect: previewAspect) }
+    }
+
+    /// Wait for the saved take, then check it (see `FakeCameraVerifier`).
+    private static func verifyFakeTake(since start: Date, previewAspect: CGFloat?) async {
+        let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SelfTestLastRecording.mov")
+        for _ in 0..<60 {
+            let modified = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate]) as? Date
+            if let modified, modified >= start { break }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        let dims = RecordingSelfTestStash.bufferDims() ?? (0, 0)
+        let rotation = RecordingSelfTestStash.recordTimeRotation()
+        await FakeCameraVerifier.shared.verify(fileAt: file, expect: .init(
+            shape: OrientationPolicy.current,
+            delta: CGFloat(rotation?.captureDelta ?? 0),
+            captureWidth: dims.width, captureHeight: dims.height,
+            mirrored: Prefs.recordingMirrorVideo,
+            previewAspect: previewAspect
+        ))
+        log.notice("FAKECAM \(FakeCameraVerifier.shared.summary, privacy: .public)")
     }
 
     @discardableResult

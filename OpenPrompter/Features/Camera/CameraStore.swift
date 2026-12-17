@@ -85,6 +85,46 @@ final class CameraStore {
     /// PiP-rotation report.
     private(set) var sessionConfigurationVersion: Int = 0
 
+    /// Size of the frames the camera is delivering now (sensor orientation).
+    /// The preview shapes itself from this, through the same
+    /// `RecordingFramePlan` the writer uses, so the preview shows exactly the
+    /// crop the file will have. Zero until the camera is configured.
+    private(set) var captureBufferSize: CGSize = .zero
+
+    /// Width ÷ height of what the file will show for the stored shape and
+    /// the current hold, or nil before the camera is configured.
+    var deliveredPreviewAspect: CGFloat? {
+        Self.deliveredAspect(
+            shape: OrientationPolicy.current,
+            captureDeltaDegrees: OrientationPolicy.currentCaptureDeltaDegrees,
+            buffer: captureBufferSize,
+            dynamicAspectRaw: Self.captureDynamicAspectRaw
+        )
+    }
+
+    nonisolated static func deliveredAspect(
+        shape: RecordingAspect, captureDeltaDegrees: CGFloat, buffer: CGSize, dynamicAspectRaw: String?
+    ) -> CGFloat? {
+        guard buffer.width > 0, buffer.height > 0 else { return nil }
+        let plan = RecordingFramePlan.make(
+            shape: shape, captureDeltaDegrees: captureDeltaDegrees,
+            bufferWidth: Int(buffer.width), bufferHeight: Int(buffer.height),
+            mirrored: false, resolution: .full,
+            portraitPixelsAreUpright: RecordingSession.isUprightReshape(dynamicAspectRaw)
+        )
+        return CGFloat(plan.playbackWidth) / CGFloat(plan.playbackHeight)
+    }
+
+    /// Publish the configured frame size on the main actor.
+    nonisolated private func publishCaptureSize(_ format: AVCaptureDevice.Format, raw: String?) {
+        let d = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+        let size = Self.frameSize(
+            of: FormatDescriptor(width: Int(d.width), height: Int(d.height), frameRateRanges: []),
+            dynamicAspectRaw: raw
+        )
+        Task { @MainActor in self.captureBufferSize = CGSize(width: size.0, height: size.1) }
+    }
+
     /// The shared capture session. Exposed so `CameraPreview` can hand it
     /// to its underlying `AVCaptureVideoPreviewLayer`. Owned strictly by
     /// the store — callers must NOT add inputs/outputs of their own.
@@ -253,6 +293,9 @@ final class CameraStore {
         let raw = Prefs.cameraStyle
         self.style = CameraStyle(rawValue: raw) ?? .off
         self.authorization = AVCaptureDevice.authorizationStatus(for: .video)
+        #if DEBUG
+        if FakeCamera.isEnabled { self.authorization = .authorized }
+        #endif
         // Single registration point for the whole app. `OrientationPolicy`
         // holds it weakly, so the store stays the owner and a torn-down store
         // silently drops the app back to zero-delta (portrait) behaviour.
@@ -304,6 +347,7 @@ final class CameraStore {
                 #endif
                 Self.captureDynamicAspectRaw = target._dynamicAspectRaw
                 self._requestedDynamicAspectRaw = target._dynamicAspectRaw
+                self.publishCaptureSize(target.format, raw: target._dynamicAspectRaw)
                 device.activeVideoMinFrameDuration = rate.frameDuration
                 device.activeVideoMaxFrameDuration = rate.frameDuration
                 device.unlockForConfiguration()
@@ -334,6 +378,20 @@ final class CameraStore {
         return OpenGateChoice(format: summaries[pick.index].format, dynamicAspectRaw: pick.dynamicAspectRaw)
     }
 
+    /// The frame a format delivers with a dynamic aspect applied (or its
+    /// own size without one). Square and 4:3 reshapes are the only ones the
+    /// capture chooser uses.
+    nonisolated static func frameSize(of d: FormatDescriptor, dynamicAspectRaw raw: String?) -> (Int, Int) {
+        switch raw {
+        case "AVCaptureAspectRatio1x1":
+            let side = min(d.width, d.height); return (side, side)
+        case "AVCaptureAspectRatio4x3":
+            let w = min(d.width, d.height * 4 / 3); return (w, w * 3 / 4)
+        default:
+            return (d.width, d.height)
+        }
+    }
+
     /// Long side of the largest format a non-open-gate shape may switch to.
     /// The HEVC writer is proven at UHD (3840) at 60 fps; the open-gate pick
     /// itself is always allowed whatever its size, since it has shipped.
@@ -362,16 +420,7 @@ final class CameraStore {
         guard shape.deliveredAspect != nil else { return nil }
 
         struct Candidate { let index: Int; let raw: String?; let w: Int; let h: Int; let isBase: Bool }
-        func frame(_ d: FormatDescriptor, _ raw: String?) -> (Int, Int) {
-            switch raw {
-            case "AVCaptureAspectRatio1x1":
-                let side = min(d.width, d.height); return (side, side)
-            case "AVCaptureAspectRatio4x3":
-                let w = min(d.width, d.height * 4 / 3); return (w, w * 3 / 4)
-            default:
-                return (d.width, d.height)
-            }
-        }
+        func frame(_ d: FormatDescriptor, _ raw: String?) -> (Int, Int) { frameSize(of: d, dynamicAspectRaw: raw) }
         var candidates: [Candidate] = []
         for (i, d) in descriptors.enumerated() {
             guard d.frameRateRanges.contains(where: { fps >= $0.min - 0.01 && fps <= $0.max + 0.01 }) else { continue }
@@ -616,6 +665,9 @@ final class CameraStore {
     /// `true` if we're authorized (or were already), `false` if denied or
     /// restricted. iOS shows its system prompt for `.notDetermined`.
     private func requestAccessIfNeeded() async -> Bool {
+        #if DEBUG
+        if FakeCamera.isEnabled { authorization = .authorized; return true }
+        #endif
         // Test seam: when device work is suppressed AND a test pre-seeded
         // an authorized status via `prepareTestAuthorization(_:)`, honor
         // it directly. Lets unit tests exercise the .pip → .behind happy
@@ -680,6 +732,9 @@ final class CameraStore {
     /// check (which also returns false → skip `startRunning`), and the
     /// running session keeps delivering frames uninterrupted.
     private func performStart() async {
+        #if DEBUG
+        if FakeCamera.isEnabled { startFakeCamera(); return }
+        #endif
         if suppressDeviceWork {
             isSessionRunning = true
             return
@@ -744,6 +799,14 @@ final class CameraStore {
     /// backgrounding cycle. CALL ONLY FROM `runReconcileLoop` (see
     /// `performStart`).
     private func performStop() async {
+        #if DEBUG
+        if FakeCamera.isEnabled {
+            FakeCamera.shared.stop()
+            fakeHoldTask?.cancel()
+            isSessionRunning = false
+            return
+        }
+        #endif
         if suppressDeviceWork {
             isSessionRunning = false
             return
@@ -886,10 +949,11 @@ final class CameraStore {
             } else {
                 _requestedDynamicAspectRaw = nil
             }
-            Self.captureDynamicAspectRaw = _requestedDynamicAspectRaw
             #else
             _requestedDynamicAspectRaw = nil
             #endif
+            Self.captureDynamicAspectRaw = _requestedDynamicAspectRaw
+            publishCaptureSize(choice.format, raw: _requestedDynamicAspectRaw)
 
             // Pin the framerate while we're inside lockForConfiguration —
             // we already verified the chosen format supports `fps` in
@@ -1429,6 +1493,45 @@ final class CameraStore {
             (rhs.descriptor.width * rhs.descriptor.height)
     }
 
+    #if DEBUG
+    // MARK: - Fake camera (simulator)
+
+    @ObservationIgnored private var fakeHoldTask: Task<Void, Never>?
+    @ObservationIgnored private var fakeDelta: CGFloat?
+
+    /// `-fakeCamera`: run the real capture choice on iPhone 17 Pro Max's
+    /// format list and feed synthetic frames. Re-chooses when the hold
+    /// changes and no take is running, like `rotationChangedForStrip`.
+    private func startFakeCamera() {
+        if _videoDataOutput == nil { _videoDataOutput = AVCaptureVideoDataOutput() }
+        if _audioDataOutput == nil { _audioDataOutput = AVCaptureAudioDataOutput() }
+        applyFakeCapture(delta: FakeCamera.captureDelta())
+        isSessionRunning = true
+        sessionConfigurationVersion &+= 1
+        fakeHoldTask?.cancel()
+        fakeHoldTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self else { return }
+                let delta = FakeCamera.captureDelta()
+                if delta != self.fakeDelta, FakeCamera.shared.sink == nil {
+                    self.applyFakeCapture(delta: delta)
+                }
+            }
+        }
+    }
+
+    private func applyFakeCapture(delta: CGFloat) {
+        let rate = Self.effectiveFramerate()
+        guard let pick = FakeCamera.choice(fps: rate.fps, delta: delta) else { return }
+        fakeDelta = delta
+        Self.captureDynamicAspectRaw = pick.raw
+        _requestedDynamicAspectRaw = pick.raw
+        captureBufferSize = CGSize(width: pick.width, height: pick.height)
+        FakeCamera.shared.start(width: pick.width, height: pick.height, fps: rate.fps, delta: delta)
+    }
+    #endif
+
     // MARK: - Capabilities (3.5.1)
 
     /// What this camera can do together. Computed once from the format list;
@@ -1441,7 +1544,7 @@ final class CameraStore {
         #if DEBUG
         // UI tests: the simulator has no camera. Stand in for iPhone 17 Pro
         // Max's measured formats (square sensor at 24/30, 16:9 at 60).
-        if ProcessInfo.processInfo.arguments.contains("-fakeCameraIPhone17ProMax") {
+        if ProcessInfo.processInfo.arguments.contains("-fakeCameraIPhone17ProMax") || FakeCamera.isEnabled {
             return RecordingCapabilities.from(choices: [
                 .fps24: .init(shapeRatio: 1, supportsCinematic: true),
                 .fps30: .init(shapeRatio: 1, supportsCinematic: true),
