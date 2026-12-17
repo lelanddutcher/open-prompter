@@ -423,12 +423,18 @@ final class PrompterViewModel {
         focus.toggle()
     }
 
+    /// Speed and size changed in the prompter are the reader's choice, so
+    /// they become the defaults the next script opens with (they were
+    /// per-script only and reset to 48/64 on every open). Same keys as
+    /// Settings → Reading, so the two always agree.
     func setSpeed(_ value: Double) {
         speed = max(5, min(200, value))
+        Prefs.defaultSpeed = speed
     }
 
     func setFontSize(_ value: Double) {
         fontSize = max(16, min(160, value))
+        Prefs.defaultFont = fontSize
     }
 
     func jumpToStart() {
