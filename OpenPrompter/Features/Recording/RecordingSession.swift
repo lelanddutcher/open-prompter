@@ -1407,6 +1407,9 @@ final class RecordingSession {
         _ sampleBuffer: CMSampleBuffer,
         from output: AVCaptureOutput
     ) {
+        #if DEBUG && os(iOS)
+        if output is AVCaptureVideoDataOutput { DeviceFramingVerifier.offer(sampleBuffer, from: output) }
+        #endif
         // First, see if we need to lazily build the writer. The first video
         // sample buffer triggers writer construction using its actual
         // CMVideoFormatDescription dimensions — that's the ground truth.
@@ -1809,6 +1812,9 @@ final class RecordingSession {
         if suppressDeviceWork { return true }
         #if DEBUG
         if FakeCamera.isEnabled { return true }   // no Photos prompt in the simulator run
+        #if os(iOS)
+        if DeviceFramingVerifier.isEnabled { return true }   // matrix takes stay out of Photos
+        #endif
         #endif
 
         // Ask for write-only access on first attempt. PhotoKit returns

@@ -65,16 +65,7 @@ final class FakeCameraVerifier {
         report["file"] = "\(fileW)x\(fileH)"
         let fileAspect = Double(fileW) / Double(max(fileH, 1))
 
-        // Expected shape, independent of RecordingFramePlan.
-        let expected: Double
-        if let a = expect.shape.deliveredAspect {
-            expected = Double(a.width) / Double(a.height)
-        } else {
-            let quarter = (((Int((90 + expect.delta) / 90) % 2) + 2) % 2) == 1
-            expected = quarter
-                ? Double(expect.captureHeight) / Double(expect.captureWidth)
-                : Double(expect.captureWidth) / Double(expect.captureHeight)
-        }
+        let expected = Self.expectedAspect(expect)
         report["expectedAspect"] = expected
         if abs(fileAspect - expected) > 0.02 { failures.append("aspect \(r(fileAspect)) != \(r(expected))") }
 
@@ -119,6 +110,19 @@ final class FakeCameraVerifier {
     }
 
     private func r(_ x: Double) -> String { String(format: "%.3f", x) }
+
+    /// The file shape a take must have, independent of RecordingFramePlan:
+    /// the picked shape's ratio, or for open gate the camera frame as the
+    /// sensor mounting turns it for this hold.
+    nonisolated static func expectedAspect(_ expect: Expectation) -> Double {
+        if let a = expect.shape.deliveredAspect {
+            return Double(a.width) / Double(a.height)
+        }
+        let quarter = (((Int((90 + expect.delta) / 90) % 2) + 2) % 2) == 1
+        return quarter
+            ? Double(expect.captureHeight) / Double(max(expect.captureWidth, 1))
+            : Double(expect.captureWidth) / Double(max(expect.captureHeight, 1))
+    }
 
     /// Colour name at the centre of each quadrant of an upright image.
     private func quadrants(of image: CGImage) -> [String: String] {

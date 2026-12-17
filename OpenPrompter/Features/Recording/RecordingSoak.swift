@@ -190,6 +190,9 @@ enum RecordingSoak {
         await appState.recordingSession.tapREC()
         // What the preview tile shows during the take, for the fake-camera check.
         let previewAspect = appState.cameraStore.deliveredPreviewAspect
+        #if os(iOS)
+        if DeviceFramingVerifier.isEnabled { DeviceFramingVerifier.shared.armPreviewProbe(after: 1.0) }
+        #endif
         if !vm.isPlaying { vm.togglePlay() }
         for second in 0..<seconds {
             try? await Task.sleep(for: .seconds(1))
@@ -217,7 +220,9 @@ enum RecordingSoak {
         let url = writeReport(samples: samples, seconds: seconds,
                               finalPhase: "\(appState.recordingState.phase)")
         log.notice("SOAK DONE \(url.path, privacy: .public)")
-        if FakeCamera.isEnabled { await verifyFakeTake(since: takeStarted, previewAspect: previewAspect) }
+        if FakeCamera.isEnabled || DeviceFramingVerifier.isEnabled {
+            await verifyFakeTake(since: takeStarted, previewAspect: previewAspect)
+        }
     }
 
     /// Wait for the saved take, then check it (see `FakeCameraVerifier`).
@@ -231,13 +236,20 @@ enum RecordingSoak {
         }
         let dims = RecordingSelfTestStash.bufferDims() ?? (0, 0)
         let rotation = RecordingSelfTestStash.recordTimeRotation()
-        await FakeCameraVerifier.shared.verify(fileAt: file, expect: .init(
+        let expect = FakeCameraVerifier.Expectation(
             shape: OrientationPolicy.current,
             delta: CGFloat(rotation?.captureDelta ?? 0),
             captureWidth: dims.width, captureHeight: dims.height,
             mirrored: Prefs.recordingMirrorVideo,
             previewAspect: previewAspect
-        ))
+        )
+        #if os(iOS)
+        if DeviceFramingVerifier.isEnabled {
+            await DeviceFramingVerifier.shared.verify(fileAt: file, expect: expect, delta: rotation?.captureDelta ?? 0)
+            return
+        }
+        #endif
+        await FakeCameraVerifier.shared.verify(fileAt: file, expect: expect)
         log.notice("FAKECAM \(FakeCameraVerifier.shared.summary, privacy: .public)")
     }
 

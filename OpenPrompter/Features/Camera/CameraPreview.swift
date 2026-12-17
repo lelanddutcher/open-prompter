@@ -144,6 +144,9 @@ final class PreviewView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        #if DEBUG
+        if window != nil, DeviceFramingVerifier.isEnabled { DeviceFramingVerifier.shared.previewView = self }
+        #endif
         if window != nil {
             attachToRotationBox()
         } else {
