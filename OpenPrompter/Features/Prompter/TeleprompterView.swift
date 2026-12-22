@@ -166,7 +166,7 @@ struct TeleprompterView: View {
     // bridge and listen for save / failure cues from the session.
     @AppStorage(PrefKey.labsRecording.rawValue) private var labsRecording: Bool = false
     @State private var recordingSavedToast: RecordingState.SavedToast? = nil
-    @State private var icloudCopyFailureMessage: String? = nil
+    @State private var saveProblem: SaveReport.Problem? = nil
     @State private var recoveryURL: URL? = nil
 
     // Prompter font pref is read live via @AppStorage so picker changes in
@@ -367,8 +367,8 @@ struct TeleprompterView: View {
                 if let toast = recordingSavedToast {
                     recordingSavedToastBanner(toast)
                 }
-                if let reason = icloudCopyFailureMessage {
-                    iCloudCopyFailureBanner(reason)
+                if let problem = saveProblem {
+                    saveProblemBanner(problem)
                 }
                 if let url = recoveryURL {
                     RecoveryBanner(
@@ -843,10 +843,10 @@ struct TeleprompterView: View {
                 }
             }
         }
-        .onChange(of: appState.recordingState.pendingICloudCopyFailure) { _, _ in
-            if let reason = appState.recordingState.consumeICloudCopyFailure() {
+        .onChange(of: appState.recordingState.pendingSaveProblem) { _, _ in
+            if let problem = appState.recordingState.consumeSaveProblem() {
                 withAnimation(.easeInOut(duration: 0.2)) {
-                    icloudCopyFailureMessage = reason
+                    saveProblem = problem
                 }
             }
         }
@@ -1349,16 +1349,11 @@ struct TeleprompterView: View {
 
     private func handleRecoveryRecover(url: URL) {
         Task {
-            let ok = await RecoveryAction.recoverToPhotos(url: url)
+            let toast = await RecoveryAction.recover(url: url)
             await MainActor.run {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     recoveryURL = nil
-                    if ok {
-                        recordingSavedToast = RecordingState.SavedToast(
-                            photosWritten: true,
-                            scriptFolderWritten: false
-                        )
-                    }
+                    if let toast { recordingSavedToast = toast }
                 }
                 if recordingSavedToast != nil {
                     Task {
@@ -1401,23 +1396,23 @@ struct TeleprompterView: View {
     }
 
     @ViewBuilder
-    private func iCloudCopyFailureBanner(_ reason: String) -> some View {
+    private func saveProblemBanner(_ problem: SaveReport.Problem) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "icloud.slash")
+            Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 13, weight: .bold))
             VStack(alignment: .leading, spacing: 2) {
-                Text("saved to photos")
+                Text(problem.headline)
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .tracking(0.5)
-                Text("couldn't save next to script — \(reason.lowercased())")
+                Text(problem.detail)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Theme.dim)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
-                    icloudCopyFailureMessage = nil
+                    saveProblem = nil
                 }
             } label: {
                 Image(systemName: "xmark")

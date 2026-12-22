@@ -36,19 +36,7 @@ enum BookmarkStore {
     /// on the URL returned by UIDocumentPickerViewController before calling this.
     static func save(_ url: URL) throws {
         do {
-            #if os(iOS)
-            let data = try url.bookmarkData(
-                options: [.minimalBookmark],
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
-            #else
-            let data = try url.bookmarkData(
-                options: [.withSecurityScope],
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
-            #endif
+            let data = try bookmark(for: url)
             UserDefaults.standard.set(data, forKey: defaultsKey)
         } catch {
             throw Error.saveFailed(error)
@@ -65,21 +53,7 @@ enum BookmarkStore {
 
         do {
             var isStale = false
-            #if os(iOS)
-            let url = try URL(
-                resolvingBookmarkData: data,
-                options: [],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-            #else
-            let url = try URL(
-                resolvingBookmarkData: data,
-                options: [.withSecurityScope],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-            #endif
+            let url = try Self.url(from: data, isStale: &isStale)
 
             if isStale {
                 // Try to refresh the bookmark in place. If the folder still
@@ -98,6 +72,23 @@ enum BookmarkStore {
         } catch {
             throw Error.resolveFailed(error)
         }
+    }
+
+    /// Bookmark data that can be opened again after a relaunch.
+    static func bookmark(for url: URL) throws -> Data {
+        #if os(iOS)
+        try url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
+        #else
+        try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+        #endif
+    }
+
+    static func url(from data: Data, isStale: inout Bool) throws -> URL {
+        #if os(iOS)
+        try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale)
+        #else
+        try URL(resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale)
+        #endif
     }
 
     /// Remove the persisted bookmark. Used for "Change folder" and sign-out cases.

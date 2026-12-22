@@ -67,11 +67,9 @@ final class RecordingState {
     /// toast. Cleared via `consumeSavedToast()`.
     private(set) var pendingSavedToast: SavedToast? = nil
 
-    /// One-shot iCloud-copy failure banner cue. Set by `RecordingSession`
-    /// when the script-folder copy fails. The view consumes this and
-    /// surfaces the immediate failure banner with copy from V2 Design 02
-    /// review note 4. No retry queue, no parked files.
-    private(set) var pendingICloudCopyFailure: String? = nil
+    /// One-shot banner cue: a save destination failed. Says where the take did
+    /// land and what went wrong. No retry queue, no parked files.
+    private(set) var pendingSaveProblem: SaveReport.Problem? = nil
 
     /// Pending "recover partial recording" banner cue, set by the launch-
     /// time recovery scan if a stale `.mov` was found in
@@ -92,14 +90,15 @@ final class RecordingState {
     struct SavedToast: Equatable {
         var photosWritten: Bool
         var scriptFolderWritten: Bool
+        /// Name of the chosen recordings folder, when the take went there.
+        var folderName: String? = nil
         /// Convenience copy. Matches V2 Design 02 §"Finalizing".
         var displayText: String {
-            switch (photosWritten, scriptFolderWritten) {
-            case (true, true):  return "Saved to Photos and script folder"
-            case (true, false): return "Saved to Photos"
-            case (false, true): return "Saved next to script"
-            case (false, false): return "Saved"
+            if photosWritten || folderName != nil {
+                let places = [photosWritten ? "Photos" : nil, folderName, scriptFolderWritten ? "script folder" : nil]
+                return "Saved to " + places.compactMap { $0 }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
             }
+            return scriptFolderWritten ? "Saved next to script" : "Saved"
         }
     }
 
@@ -163,15 +162,17 @@ final class RecordingState {
         phase = .idle
     }
 
-    /// Surface a non-fatal iCloud-copy failure. The Photos write may have
-    /// succeeded (Photos failure is its own error path) so the toast still
-    /// fires for the half that worked.
-    func surfaceICloudCopyFailure(reason: String, photosSucceeded: Bool) {
-        pendingICloudCopyFailure = reason
-        if photosSucceeded {
+    /// End the save. All good: a toast. Anything failed: a banner that says
+    /// where the take is, never a "Saved" for a take that was not.
+    func finishSaving(_ report: SaveReport) {
+        if let problem = report.problem {
+            pendingSaveProblem = problem
+            lastError = problem.detail
+        } else {
             pendingSavedToast = SavedToast(
-                photosWritten: true,
-                scriptFolderWritten: false
+                photosWritten: report.photos.isSaved,
+                scriptFolderWritten: report.scriptFolder.isSaved,
+                folderName: report.folder.isSaved ? report.folderName : nil
             )
         }
         phase = .idle
@@ -202,9 +203,9 @@ final class RecordingState {
         return pendingSavedToast
     }
 
-    func consumeICloudCopyFailure() -> String? {
-        defer { pendingICloudCopyFailure = nil }
-        return pendingICloudCopyFailure
+    func consumeSaveProblem() -> SaveReport.Problem? {
+        defer { pendingSaveProblem = nil }
+        return pendingSaveProblem
     }
 
     func consumeRecoveryBanner() -> URL? {

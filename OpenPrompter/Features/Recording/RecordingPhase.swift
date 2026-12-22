@@ -71,11 +71,13 @@ enum RecordingPhase: Equatable, Sendable {
 /// at start-of-recording (not at save time) so a Settings flip mid-take
 /// doesn't change the destination list partway through.
 struct SaveDestinations: Equatable, Sendable {
-    /// Photos library is the always-on default.
+    /// Photos library. Always on, except on a Mac with a recordings folder.
     var photos: Bool = true
     /// Optional iCloud-next-to-script copy. Mirrors the
     /// `pref.recording.saveToScriptFolder` toggle.
     var scriptFolder: Bool = false
+    /// Mac: the folder the user chose for recordings.
+    var folder: RecordingFolder.Choice? = nil
 
     static let `default` = SaveDestinations(photos: true, scriptFolder: false)
 }

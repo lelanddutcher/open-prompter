@@ -149,6 +149,10 @@ enum PrefKey: String, CaseIterable {
     case recordingIndicator = "pref.recording.indicator"
     /// "Also save next to script" toggle. Default `false`. Mirrored.
     case recordingSaveToScriptFolder = "pref.recording.saveToScriptFolder"
+    /// Mac: save takes to Photos. Can only be off while a recordings folder
+    /// is chosen (`RecordingFolder`). Default `true`. Not mirrored, like the
+    /// folder itself.
+    case recordingSaveToPhotos = "pref.recording.saveToPhotos"
     /// Labs feature flag for the recording feature. Defaults ON in DEBUG,
     /// OFF in Release until the feature graduates from Labs.
     case labsRecording = "labs.recording"
@@ -321,6 +325,7 @@ enum PrefKey: String, CaseIterable {
         // check ever fails.
         case .recordingIndicator:      return "both"
         case .recordingSaveToScriptFolder: return false
+        case .recordingSaveToPhotos: return true
         case .labsRecording:
             // 2.5.0 hotfix: graduated. See `labsBluetoothRemote` above.
             return true
@@ -734,6 +739,11 @@ enum Prefs {
     static var recordingSaveToScriptFolder: Bool {
         get { defaults.bool(forKey: PrefKey.recordingSaveToScriptFolder.rawValue) }
         set { defaults.set(newValue, forKey: PrefKey.recordingSaveToScriptFolder.rawValue) }
+    }
+
+    static var recordingSaveToPhotos: Bool {
+        get { defaults.object(forKey: PrefKey.recordingSaveToPhotos.rawValue) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: PrefKey.recordingSaveToPhotos.rawValue) }
     }
 
     /// Mirror the recorded file horizontally (selfie-style). See the PrefKey

@@ -155,7 +155,7 @@ struct SettingsHomeView: View {
                     } label: {
                         settingsRow(
                             title: "about",
-                            subtitle: "version, source, privacy, support the project",
+                            subtitle: aboutSubtitle,
                             systemImage: "info.circle"
                         )
                     }
@@ -181,6 +181,14 @@ struct SettingsHomeView: View {
             }
             #endif
         }
+    }
+
+    private var aboutSubtitle: String {
+        #if os(iOS)
+        "version, source, privacy, support the project"
+        #else
+        "version, source, privacy"
+        #endif
     }
 
     /// A drill-down index row: icon + title over a one-line summary. Kept

@@ -29,6 +29,11 @@ struct RecordingSettingsView: View {
     @AppStorage(PrefKey.recordingCountdown.rawValue) private var countdownRaw: String = "three"
     @AppStorage(PrefKey.recordingIndicator.rawValue) private var indicatorRaw: String = "both"
     @AppStorage(PrefKey.recordingSaveToScriptFolder.rawValue) private var saveToScriptFolder: Bool = false
+    #if os(macOS)
+    @AppStorage(PrefKey.recordingSaveToPhotos.rawValue) private var saveToPhotos: Bool = true
+    @AppStorage(RecordingFolder.nameKey) private var recordingFolderName: String = ""
+    @State private var folderError: String? = nil
+    #endif
     /// 3.1 item 3 — mirror the RECORDED FILE selfie-style. Default off (true
     /// image), which is what every build before 3.1 wrote.
     @AppStorage(PrefKey.recordingMirrorVideo.rawValue) private var mirrorRecordedVideo: Bool = false
@@ -218,8 +223,37 @@ struct RecordingSettingsView: View {
                 .pickerStyle(.menu)
 
                 // Save destinations
+                #if os(macOS)
+                LabeledContent("recordings folder") {
+                    HStack(spacing: 8) {
+                        Text(recordingFolderName.isEmpty ? "none" : recordingFolderName)
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button(recordingFolderName.isEmpty ? "choose…" : "change…") { chooseRecordingFolder() }
+                            .accessibilityIdentifier("settings.recordingFolder.choose")
+                        if !recordingFolderName.isEmpty {
+                            Button("remove") { RecordingFolder.clear() }
+                                .accessibilityIdentifier("settings.recordingFolder.remove")
+                        }
+                    }
+                }
+                if let folderError {
+                    Text(folderError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.amber)
+                }
+                Toggle("photos library", isOn: recordingFolderName.isEmpty ? .constant(true) : $saveToPhotos)
+                    .disabled(recordingFolderName.isEmpty)
+                Text(recordingFolderName.isEmpty
+                     ? "recordings go to photos. choose a folder to save them there too, or there only."
+                     : "if the folder can't be reached, the recording goes to photos so it isn't lost.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+                #else
                 Toggle("photos library", isOn: .constant(true))
                     .disabled(true)
+                #endif
                 Toggle("also save next to script", isOn: $saveToScriptFolder)
                 Text("saves a copy of each recording into the same folder as your script. if that folder is in icloud drive, icloud uploads it for you.")
                     .font(.system(size: 12))
@@ -247,6 +281,25 @@ struct RecordingSettingsView: View {
         .onChange(of: aspectRaw) { _, _ in settleCombination() }
         .onChange(of: framerateRaw) { _, _ in settleCombination() }
     }
+
+    #if os(macOS)
+    private func chooseRecordingFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
+        panel.message = "Choose the folder for your recordings."
+        panel.prompt = "Choose"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try RecordingFolder.choose(url)
+            folderError = nil
+        } catch {
+            folderError = "couldn't use that folder: \(error.localizedDescription)"
+        }
+    }
+    #endif
 
     private var framerate: RecordingFramerate {
         RecordingFramerate(rawValue: framerateRaw) ?? .fps30

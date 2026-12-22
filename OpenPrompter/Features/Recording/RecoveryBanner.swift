@@ -54,7 +54,7 @@ struct RecoveryBanner: View {
             // the moov atom may be missing and the file may not play.
             // Recovery imports it to Photos as-is so the user can verify
             // before discarding (V2 Design 02 review note 3).
-            Text("this recording was interrupted and may be unplayable. recovery imports it to Photos as-is — you can verify before discarding.")
+            Text("this recording was interrupted and may be unplayable. recovery saves it to \(RecoveryAction.placeName) as-is — you can verify before discarding.")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
@@ -73,6 +73,25 @@ struct RecoveryBanner: View {
 /// Small helper that drives the actual recovery write. Lives next to the
 /// banner so the surface and its action are colocated.
 enum RecoveryAction {
+    /// The folder, when the user turned Photos off for recordings (Mac only).
+    private static var folderInstead: RecordingFolder.Choice? {
+        Prefs.recordingSaveToPhotos ? nil : RecordingFolder.choice
+    }
+
+    static var placeName: String { folderInstead?.name ?? "Photos" }
+
+    /// Recover to where recordings go. Nil when it failed.
+    @MainActor
+    static func recover(url: URL) async -> RecordingState.SavedToast? {
+        if let folder = folderInstead,
+           await RecordingFolder.save(recording: url, to: folder, script: nil).isSaved {
+            RecordingFileStore.discardAllStaleRecordings()
+            return .init(photosWritten: false, scriptFolderWritten: false, folderName: folder.name)
+        }
+        guard await recoverToPhotos(url: url) else { return nil }
+        return .init(photosWritten: true, scriptFolderWritten: false)
+    }
+
     /// Push a stale recording into Photos. Returns true on success. On
     /// success, also discards every other stale `.mov` in the recordings
     /// directory — those are orphans the user already has in Photos (or

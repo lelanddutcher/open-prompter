@@ -418,9 +418,10 @@ final class RecordingSession {
         // must never reach for `OrientationPolicy.rotationSource` itself).
         // `beginRecording` re-latches so a countdown take picks up a rotation
         // that happened during the count.
-        let destinations = SaveDestinations(
-            photos: true,
-            scriptFolder: Prefs.recordingSaveToScriptFolder
+        let destinations = RecordingFolder.destinations(
+            saveToPhotos: Prefs.recordingSaveToPhotos,
+            scriptFolder: Prefs.recordingSaveToScriptFolder,
+            folder: RecordingFolder.choice
         )
         let captureDelta = OrientationPolicy.currentCaptureDeltaDegrees
         writerStateLock.withLock {
@@ -1738,22 +1739,28 @@ final class RecordingSession {
             return
         }
 
+        var report = SaveReport(folderName: dests.folder?.name ?? "")
+
+        // Mac: the folder the user chose. If it can't be reached (a drive was
+        // unplugged, the folder was deleted), Photos takes the recording even
+        // when Photos is off: a take must land somewhere the user can find it.
+        if let folder = dests.folder {
+            report.folder = await RecordingFolder.save(recording: url, to: folder, script: currentScriptURL)
+        }
+
         // Photos write — write-only access. We request the limited add-only
         // scope per Apple's privacy guidelines (NSPhotoLibraryAddUsageDescription).
-        var photosOK = false
-        if dests.photos {
-            photosOK = await writeToPhotos(url: url)
+        if dests.photos || !report.folder.isSaved {
+            report.photos = await writeToPhotos(url: url)
         }
 
         // iCloud-next-to-script — only if requested AND a script is loaded.
         // The copy now runs on a detached task so multi-hundred-MB files
         // don't freeze MainActor.
-        var icloudOK = false
-        var icloudFailureReason: String? = nil
         if dests.scriptFolder, let script = currentScriptURL {
             switch await ICloudCopyJob.copy(recording: url, forScript: script) {
-            case .success:                icloudOK = true
-            case .failure(let err):       icloudFailureReason = err.userMessage
+            case .success:                report.scriptFolder = .saved
+            case .failure(let err):       report.scriptFolder = .failed(err.userMessage)
             }
         }
 
@@ -1761,21 +1768,13 @@ final class RecordingSession {
         // is finished, regardless of save outcome.
         await endLiveActivityIfAny()
 
-        // Surface the right toast / banner. Photos failure is loud (the
-        // file lives in the sandbox; we tell the user). iCloud failure is
-        // a banner with the reason; Photos may have succeeded so the
-        // success toast still fires per V2 Design 02 review note 4.
-        if let reason = icloudFailureReason {
-            state.surfaceICloudCopyFailure(reason: reason, photosSucceeded: photosOK)
-        } else {
-            state.finishSavingSuccessfully(photos: photosOK, scriptFolder: icloudOK)
-        }
+        state.finishSaving(report)
 
-        // If Photos succeeded, drop the sandbox copy so the next recovery
-        // scan doesn't surface a stale "recover partial recording" banner.
-        // If Photos failed, keep the sandbox file so the user can recover
-        // it via Files app or via the recovery banner.
-        if photosOK {
+        // Once the take is in Photos or in the chosen folder, drop the sandbox
+        // copy so the next recovery scan doesn't surface a stale "recover
+        // partial recording" banner. Otherwise keep it: the recovery banner
+        // offers it again at the next launch.
+        if report.photos.isSaved || report.folder.isSaved {
             #if DEBUG
             // Stash a canonical "last recording" copy at a stable path
             // BEFORE the post-save delete fires. The self-test harness
@@ -1808,14 +1807,14 @@ final class RecordingSession {
         }
     }
 
-    private func writeToPhotos(url: URL) async -> Bool {
-        if suppressDeviceWork { return true }
+    private func writeToPhotos(url: URL) async -> SaveOutcome {
+        if suppressDeviceWork { return .saved }
         #if DEBUG
-        if FakeCamera.isEnabled { return true }   // no Photos prompt in the simulator run
+        if FakeCamera.isEnabled { return .saved }   // no Photos prompt in the simulator run
         // Mac QA takes: keep test footage out of the user's Photos.
-        if ProcessInfo.processInfo.arguments.contains("-skipPhotosSave") { return true }
+        if ProcessInfo.processInfo.arguments.contains("-skipPhotosSave") { return .saved }
         #if os(iOS)
-        if DeviceFramingVerifier.isEnabled { return true }   // matrix takes stay out of Photos
+        if DeviceFramingVerifier.isEnabled { return .saved }   // matrix takes stay out of Photos
         #endif
         #endif
 
@@ -1824,8 +1823,7 @@ final class RecordingSession {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         Prefs.recordingPhotosPermissionAsked = true
         guard status == .authorized || status == .limited else {
-            state.surfaceError(RecordingSessionError.photosDenied.localizedDescription ?? "")
-            return false
+            return .failed(RecordingSessionError.photosDenied.localizedDescription)
         }
 
         // Save directly to the user's library (Recents). The previous
@@ -1838,21 +1836,15 @@ final class RecordingSession {
         // sensitive data without a usage description"). Dropping the album
         // keeps us strictly write-only — the saved video lands in Recents
         // either way and the user can move it into any album from Photos.
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        return await withCheckedContinuation { (continuation: CheckedContinuation<SaveOutcome, Never>) in
             PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url)
                 request?.creationDate = .now
                 request?.location = nil
             } completionHandler: { success, error in
-                if let error, !success {
-                    Task { @MainActor [weak self] in
-                        self?.state.surfaceError(
-                            RecordingSessionError.photosWriteFailed(error.localizedDescription)
-                                .localizedDescription ?? ""
-                        )
-                    }
-                }
-                continuation.resume(returning: success)
+                continuation.resume(returning: success
+                    ? .saved
+                    : .failed(error?.localizedDescription ?? "Photos did not accept the video."))
             }
         }
     }

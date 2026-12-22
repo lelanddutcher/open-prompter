@@ -6,7 +6,7 @@
 //  over the old flat view's "about" section (site, source, privacy, credit
 //  line) and adds two things the sprint spec called for on this page:
 //    - a version / build string read from the bundle
-//    - a "buy me a coffee" support link
+//    - a "buy me a coffee" support link (iPhone and iPad only)
 //
 //  No `PrefKey` usage here — this page is static links + bundle metadata.
 //
@@ -40,6 +40,7 @@ struct AboutSettingsView: View {
                     .foregroundStyle(Theme.dim)
             }
 
+            #if os(iOS)   // not in the Mac build
             Section("support") {
                 Link(destination: URL(string: "https://buymeacoffee.com/lelanddutcher")!) {
                     Label("buy me a coffee", systemImage: "cup.and.saucer")
@@ -48,6 +49,7 @@ struct AboutSettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
             }
+            #endif
 
             Section("version") {
                 HStack {
