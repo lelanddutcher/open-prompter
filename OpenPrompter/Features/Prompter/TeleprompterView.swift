@@ -9,6 +9,7 @@
 //
 
 import AVFoundation
+import GameController
 import SwiftUI
 
 struct TeleprompterView: View {
@@ -200,6 +201,47 @@ struct TeleprompterView: View {
         // modifier chain is already at the type-checker's time limit.
         prompterBody
             .focusedSceneValue(\.prompterCommands, commandTarget)
+            #if os(macOS)
+            .background(MacPrompterInput(onScroll: handleWheel, onKey: handleMacKey))
+            #if DEBUG
+            .task {
+                try? await Task.sleep(for: .seconds(1))
+                if let window = MacMainWindow.current { await MacInputSelfTest.runIfRequested(in: window, vm: vm) }
+            }
+            #endif
+            .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
+                Task { await appState.cameraStore.restartForCameraChange() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in
+                Task { await appState.cameraStore.restartForCameraChange() }
+            }
+            .onChange(of: appState.cameraStore.cameraUnavailable) { _, unavailable in
+                guard unavailable, appState.cameraStore.consumeCameraUnavailable() else { return }
+                appState.userFacingError = "No camera found. Connect a webcam, or bring your iPhone close to use it as the camera, then try again."
+            }
+            #else
+            // The focus-free sources see every key and click in the app, so
+            // typing in the script editor would drive the prompter behind it.
+            .onChange(of: showEditor) { _, editing in
+                if editing {
+                    gcKeyboardSource?.stop()
+                    gcMouseSource?.stop()
+                } else if remoteEnabled {
+                    gcKeyboardSource?.start()
+                    gcMouseSource?.start()
+                }
+            }
+            #endif
+    }
+
+    /// Time between scroll steps; nil follows the display.
+    private static var scrollFrameInterval: Double? {
+        #if os(macOS)
+        let screen = MacMainWindow.current?.screen ?? NSScreen.main
+        return PrompterPointer.scrollInterval(refreshRate: screen?.maximumFramesPerSecond ?? 60)
+        #else
+        nil
+        #endif
     }
 
     private var prompterBody: some View {
@@ -227,7 +269,7 @@ struct TeleprompterView: View {
             // Auto-scroll + voice-lerp driver — invisible, just ticks
             // the AutoScroller every frame. Active when EITHER play is
             // running OR voice tracking has a pending lerp target.
-            TimelineView(.animation(minimumInterval: nil, paused: scrollTickerPaused)) { context in
+            TimelineView(.animation(minimumInterval: Self.scrollFrameInterval, paused: scrollTickerPaused)) { context in
                 Color.clear.frame(width: 1, height: 1)
                     .onChange(of: context.date) { _, newDate in
                         handleScrollTick(now: newDate)
@@ -262,7 +304,7 @@ struct TeleprompterView: View {
         // an already-open prompter without a re-mount.
         .overlay(alignment: .leading) {
             if showReadingProgressBar {
-                ReadingProgressBar(fraction: vm.readFraction)
+                LiveReadingProgressBar(vm: vm)
                     .padding(.leading, 3)
                     .padding(.vertical, 6)
             }
@@ -336,6 +378,7 @@ struct TeleprompterView: View {
                     )
                 }
             }
+            .selfDrawnButtons()
             // No extra top padding — sit flush with the safe-area inset so
             // the reading line falls under the front-camera lens (the user
             // wanted the script raised toward eye-level).
@@ -442,6 +485,7 @@ struct TeleprompterView: View {
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay(Circle().stroke(Theme.controlBorder, lineWidth: 1))
             }
+            .selfDrawnButtons()
             .padding(.trailing, 16)
             .padding(.bottom, 16)
             .opacity(vm.focus ? 1.0 : 0.0)
@@ -450,22 +494,6 @@ struct TeleprompterView: View {
         }
         .ignoresSafeArea(.keyboard)
         .contentShape(Rectangle())
-        .onTapGesture {
-            // 2.0.10: voice tracking and play/pause are mutually
-            // exclusive scroll drivers. If the user taps to toggle
-            // play while voice tracking is active, surface a brief
-            // red flash on the play/pause pill instead of silently
-            // doing nothing — gives the user a "you can't do both"
-            // signal without a modal interruption. The flash is
-            // a 0.4s opacity/tint pulse on the play button (see
-            // PrompterControlsView for the consumer of `vm.playTapConflict`).
-            if cameraPromoted { return }
-            if appState.voiceTracker.isActive {
-                vm.flashPlayTapConflict()
-            } else {
-                vm.togglePlay()
-            }
-        }
         // Manual scrub-back / scrub-forward via finger drag while paused.
         // The ScrollView underneath has `scrollDisabled(true)` always, so
         // this DragGesture is the only path that actually moves the
@@ -473,7 +501,7 @@ struct TeleprompterView: View {
         // sections after a long take.
         //
         // Why not let the ScrollView scroll natively? The prompter content
-        // is positioned by `.offset(y: -vm.scroller.offset)` — a view
+        // is positioned by `ScriptScrollOffset` — a view
         // shift, not a real scroll position. The ScrollView's own scroll
         // position is independent of (and ignorant of) the offset shift.
         // After a long auto-scroll, the offset is large, content is shifted
@@ -488,80 +516,12 @@ struct TeleprompterView: View {
         // is ignored (auto-scroll owns the offset) unless "scroll while
         // playing" is on: then the drag holds auto-scroll, moves the script,
         // and auto-scroll resumes from there on release.
-        .gesture(
-            DragGesture(minimumDistance: 10)
-                .updating($isDraggingPrompter) { _, dragging, _ in dragging = true }
-                .onChanged { value in
-                    guard !vm.isPlaying || Prefs.scrollWhilePlaying else { return }
-                    if manualScrollBaseline == nil {
-                        manualScrollBaseline = vm.scroller.offset
-                        if vm.isPlaying { vm.scroller.beginUserHold() }
-                        // First tick of a fresh drag — if voice tracking
-                        // is active, suspend its momentum so the velocity
-                        // controller doesn't fight the user's manual
-                        // scroll (the "scrolls back forward when I try to
-                        // re-read a section" symptom). The next genuine
-                        // match will re-aim from the new scroll position.
-                        if appState.voiceTracker.isActive {
-                            vm.voiceTargetOffset = nil
-                            vm.scroller.resetVoiceVelocity()
-                        }
-                    }
-                    let baseline = manualScrollBaseline ?? 0
-                    // Translation.height: + when finger moves down, − when up.
-                    // Drag-up should pull "later" text into the reading line
-                    // (offset increases), so invert the translation sign.
-                    let target = baseline - value.translation.height
-                    vm.scroller.seek(to: target, maxOffset: vm.maxScrollOffset)
-                    // Manual scroll can also cross a marker block while
-                    // recording (e.g. dragging through a section). Dedupe keeps
-                    // it from double-marking against the ticker path.
-                    dispatchScriptMarkersIfRecording()
-                }
-                .onEnded { value in
-                    let baseline = manualScrollBaseline
-                    manualScrollBaseline = nil
-                    // Drag during playback: resume from where the finger left
-                    // the script. No inertia glide; it would fight the
-                    // auto-scroll that takes over on the next tick.
-                    if vm.scroller.isHeldByUser {
-                        vm.scroller.endUserHold()
-                        return
-                    }
-                    guard !vm.isPlaying, let baseline else { return }
-
-                    // Scroll inertia. iOS already computes
-                    // `predictedEndTranslation` from the gesture's release
-                    // velocity — slow drag → roughly equal to the actual
-                    // translation (snap-to-where-finger-lifted), fast flick
-                    // → significant overshoot for the post-release glide
-                    // that makes scrolling feel native.
-                    //
-                    // Animate vm.scroller.offset from where it sat at
-                    // release to the predicted-end target via easeOut.
-                    // The clamp inside scroller.seek() handles flicks past
-                    // the head/tail of the script — they decelerate into
-                    // the boundary rather than overshooting it.
-                    //
-                    // Duration scales mildly with the inertial distance so
-                    // a tiny overshoot doesn't get a 0.7 s tail and a big
-                    // flick doesn't snap. 0.18-0.65 s window, capped to
-                    // keep the prompter from feeling laggy.
-                    let inertialTarget = baseline - value.predictedEndTranslation.height
-                    let clampedTarget = min(max(0, inertialTarget), vm.maxScrollOffset)
-                    let inertialDistance = abs(clampedTarget - vm.scroller.offset)
-                    let duration = min(0.65, max(0.18, Double(inertialDistance) / 1800.0))
-                    glideStartOffset = vm.scroller.offset
-                    withAnimation(.easeOut(duration: duration)) {
-                        vm.scroller.seek(to: inertialTarget, maxOffset: vm.maxScrollOffset)
-                    }
-                    updateDrawnBlocks()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.05) {
-                        glideStartOffset = nil
-                        updateDrawnBlocks()
-                    }
-                }
-        )
+        .modifier(PrompterPointerGestures(
+            dragging: $isDraggingPrompter,
+            onTap: handlePrompterTap,
+            onDrag: handleScrubChanged,
+            onDragEnd: handleScrubEnded
+        ))
         // Keyboard focus + .onKeyPress wiring (Feature 7). Without
         // .focusable() + .focused(), SwiftUI never delivers key events.
         // We mount these unconditionally so a user who opts back in mid-
@@ -571,6 +531,9 @@ struct TeleprompterView: View {
         .focused($prompterFocused)
         .focusEffectDisabled()
         .onKeyPress(phases: .down) { press in
+            #if os(macOS)
+            return .ignored   // `MacPrompterInput` owns keys on a Mac
+            #else
             guard remoteEnabled, let src = keyboardSource else { return .ignored }
             // Avoid double-fire: when the focus-free GameController keyboard
             // is actively delivering, it owns keypresses and this SwiftUI
@@ -578,6 +541,7 @@ struct TeleprompterView: View {
             // first-connect gap before GameController registers the keyboard.
             if gcKeyboardSource?.isDeliveringKeys == true { return .ignored }
             return src.handle(press)
+            #endif
         }
         .task { await vm.load() }
         #if DEBUG
@@ -674,8 +638,7 @@ struct TeleprompterView: View {
 
             if remoteEnabled {
                 media.start()
-                gcKeyboard.start()
-                gcMouse.start()
+                startPointerAndKeyboardSources()
             }
 
             // Take focus so .onKeyPress fires. Set after sources exist so
@@ -747,8 +710,7 @@ struct TeleprompterView: View {
             // when the user has the volume opt-in on.
             if newValue {
                 mediaSource?.start()
-                gcKeyboardSource?.start()
-                gcMouseSource?.start()
+                startPointerAndKeyboardSources()
                 if useVolumeButtons { volumeSource?.start() }
             } else {
                 mediaSource?.stop()
@@ -827,7 +789,14 @@ struct TeleprompterView: View {
                     counter: appState.reviewPromptCounter
                 )
             case .background, .inactive:
+                #if os(macOS)
+                // On a Mac `.inactive` only means another window has focus,
+                // which is how a floating prompter is used. Closing the
+                // window stops the camera through `.onDisappear`.
+                break
+                #else
                 Task { await appState.cameraStore.suspend() }
+                #endif
             @unknown default:
                 break
             }
@@ -1033,11 +1002,10 @@ struct TeleprompterView: View {
                 .padding(.bottom, geo.size.height * 0.8)
                 .coordinateSpace(name: "scriptContent")
                 .onPreferenceChange(BlockFramesPreferenceKey.self) { frames in
-                    // The preference can re-fire with the same frames (they
-                    // are content-relative). Assigning an equal dictionary to
-                    // the @Observable model would still invalidate every
-                    // reader, so skip it.
-                    if vm.blockFrames != frames { vm.blockFrames = frames }
+                    // Scrolling re-fires this with the same layout, give or
+                    // take a pixel of rounding. Storing that would rebuild
+                    // the whole script on every display refresh.
+                    if !BlockFrame.sameLayout(vm.blockFrames, frames) { vm.blockFrames = frames }
                 }
                 .background(
                     GeometryReader { inner in
@@ -1051,7 +1019,7 @@ struct TeleprompterView: View {
                             }
                     }
                 )
-                .offset(y: -vm.scroller.offset)
+                .modifier(ScriptScrollOffset(vm: vm, onBlocksMayChange: updateDrawnBlocks))
                 #if DEBUG
                 // UI-test readout: which blocks are drawn vs. being read.
                 .overlay(alignment: .topLeading) {
@@ -1061,16 +1029,14 @@ struct TeleprompterView: View {
                         .accessibilityValue(drawnReadout)
                 }
                 #endif
-                // Block frames are re-measured whenever the content moves
-                // (playback, paused drags, section jumps, Top of Script), so
-                // the drawn window follows them. The scroll ticker can't
-                // drive it: the ticker pauses with playback.
+                // `ScriptScrollOffset` moves the drawn window while the
+                // script scrolls; these cover layout changes.
                 .onAppear { updateDrawnBlocks() }
                 .onChange(of: vm.blockFrames) { _, _ in updateDrawnBlocks() }
                 .onChange(of: vm.viewportHeight) { _, _ in updateDrawnBlocks() }
             }
             // ScrollView's own scroll is permanently disabled. The visible
-            // scroll position is driven entirely by `.offset(y: -vm.scroller.offset)`
+            // scroll position is driven entirely by `ScriptScrollOffset`
             // above, and the user's finger gestures are captured by the
             // DragGesture on the prompter root (which calls
             // `vm.scroller.seek(...)`). Letting the ScrollView scroll
@@ -1104,6 +1070,142 @@ struct TeleprompterView: View {
         )
     }
 
+    // MARK: - Pointer
+
+    /// Focus-free remote sources. Not on a Mac; see `PrompterPointer`.
+    private func startPointerAndKeyboardSources() {
+        #if os(iOS)
+        gcKeyboardSource?.start()
+        gcMouseSource?.start()
+        #endif
+    }
+
+    private func handlePrompterTap() {
+        // 2.0.10: voice tracking and play/pause are mutually
+        // exclusive scroll drivers. If the user taps to toggle
+        // play while voice tracking is active, surface a brief
+        // red flash on the play/pause pill instead of silently
+        // doing nothing — gives the user a "you can't do both"
+        // signal without a modal interruption. The flash is
+        // a 0.4s opacity/tint pulse on the play button (see
+        // PrompterControlsView for the consumer of `vm.playTapConflict`).
+        if cameraPromoted { return }
+        if appState.voiceTracker.isActive {
+            vm.flashPlayTapConflict()
+        } else {
+            vm.togglePlay()
+        }
+    }
+
+    /// A Mac drag always scrubs: holding the button is deliberate there. On
+    /// touch it stays behind "scroll while playing".
+    private var scrubsWhilePlaying: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return Prefs.scrollWhilePlaying
+        #endif
+    }
+
+    private func handleScrubChanged(_ value: DragGesture.Value) {
+        guard !vm.isPlaying || scrubsWhilePlaying else { return }
+        if manualScrollBaseline == nil {
+            manualScrollBaseline = vm.scroller.offset
+            if vm.isPlaying { vm.scroller.beginUserHold() }
+            // First tick of a fresh drag — if voice tracking
+            // is active, suspend its momentum so the velocity
+            // controller doesn't fight the user's manual
+            // scroll (the "scrolls back forward when I try to
+            // re-read a section" symptom). The next genuine
+            // match will re-aim from the new scroll position.
+            if appState.voiceTracker.isActive {
+                vm.voiceTargetOffset = nil
+                vm.scroller.resetVoiceVelocity()
+            }
+        }
+        let baseline = manualScrollBaseline ?? 0
+        // Translation.height: + when finger moves down, − when up.
+        // Drag-up should pull "later" text into the reading line
+        // (offset increases), so invert the translation sign.
+        let target = baseline - value.translation.height
+        vm.scroller.seek(to: target, maxOffset: vm.maxScrollOffset)
+        // Manual scroll can also cross a marker block while
+        // recording (e.g. dragging through a section). Dedupe keeps
+        // it from double-marking against the ticker path.
+        dispatchScriptMarkersIfRecording()
+    }
+
+    private func handleScrubEnded(_ value: DragGesture.Value) {
+        let baseline = manualScrollBaseline
+        manualScrollBaseline = nil
+        // Drag during playback: resume from where the finger left
+        // the script. No inertia glide; it would fight the
+        // auto-scroll that takes over on the next tick.
+        if vm.scroller.isHeldByUser {
+            vm.scroller.endUserHold()
+            return
+        }
+        guard !vm.isPlaying, let baseline else { return }
+        #if os(macOS)
+        // A mouse has no flick: the script stays where the button let go.
+        _ = baseline
+        #else
+        // Scroll inertia. iOS already computes
+        // `predictedEndTranslation` from the gesture's release
+        // velocity — slow drag → roughly equal to the actual
+        // translation (snap-to-where-finger-lifted), fast flick
+        // → significant overshoot for the post-release glide
+        // that makes scrolling feel native.
+        //
+        // Animate vm.scroller.offset from where it sat at
+        // release to the predicted-end target via easeOut.
+        // The clamp inside scroller.seek() handles flicks past
+        // the head/tail of the script — they decelerate into
+        // the boundary rather than overshooting it.
+        //
+        // Duration scales mildly with the inertial distance so
+        // a tiny overshoot doesn't get a 0.7 s tail and a big
+        // flick doesn't snap. 0.18-0.65 s window, capped to
+        // keep the prompter from feeling laggy.
+        let inertialTarget = baseline - value.predictedEndTranslation.height
+        let clampedTarget = min(max(0, inertialTarget), vm.maxScrollOffset)
+        let inertialDistance = abs(clampedTarget - vm.scroller.offset)
+        let duration = min(0.65, max(0.18, Double(inertialDistance) / 1800.0))
+        glideStartOffset = vm.scroller.offset
+        withAnimation(.easeOut(duration: duration)) {
+            vm.scroller.seek(to: inertialTarget, maxOffset: vm.maxScrollOffset)
+        }
+        updateDrawnBlocks()
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.05) {
+            glideStartOffset = nil
+            updateDrawnBlocks()
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    /// Wheel / two-finger scroll. Works while playing: auto-scroll carries
+    /// on from wherever the script was moved to.
+    private func handleWheel(deltaY: CGFloat, precise: Bool) {
+        guard !cameraPromoted else { return }
+        if appState.voiceTracker.isActive {
+            vm.voiceTargetOffset = nil
+            vm.scroller.resetVoiceVelocity()
+        }
+        let target = PrompterPointer.offset(
+            from: vm.scroller.offset, scrollDeltaY: deltaY, precise: precise,
+            lineHeight: CGFloat(vm.fontSize)
+        )
+        vm.scroller.seek(to: target, maxOffset: vm.maxScrollOffset)
+        dispatchScriptMarkersIfRecording()
+    }
+
+    private func handleMacKey(_ code: GCKeyCode) -> Bool {
+        guard remoteEnabled, let source = gcKeyboardSource else { return false }
+        return source.handle(keyCode: code)
+    }
+    #endif
+
     // MARK: - Camera helpers (V2 Feature 1)
 
     /// Show the camera chip in the bottom-bar area whenever Labs is on or
@@ -1128,6 +1230,10 @@ struct TeleprompterView: View {
                 #if canImport(UIKit)
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
+                }
+                #else
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                    NSWorkspace.shared.open(url)
                 }
                 #endif
                 withAnimation(.easeInOut(duration: 0.18)) {
@@ -1452,6 +1558,7 @@ struct TeleprompterView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 10)
+        .selfDrawnButtons()   // before the sheet: the editor keeps system buttons
         .animation(.easeInOut(duration: 0.18), value: cameraStyle)
         .sheet(isPresented: $showEditor) {
             ScriptEditorSheet(
@@ -2112,4 +2219,29 @@ struct TeleprompterView: View {
         if appState.voiceTracker.isActive { return false }
         return true
     }
+}
+
+// MARK: - Per-frame views
+
+/// Everything that follows the scroll position frame by frame lives in one of
+/// these two small views. Reading `vm.scroller.offset` in the prompter body
+/// instead rebuilds the whole screen on every display refresh, which a
+/// 240 Hz Mac display cannot keep up with.
+private struct ScriptScrollOffset: ViewModifier {
+    let vm: PrompterViewModel
+    /// Called when the script has moved half a screen, far less than the
+    /// margin of blocks kept drawn above and below.
+    let onBlocksMayChange: () -> Void
+
+    func body(content: Content) -> some View {
+        let offset = vm.scroller.offset
+        content
+            .offset(y: -offset)
+            .onChange(of: Int(offset / max(100, vm.viewportHeight / 2))) { _, _ in onBlocksMayChange() }
+    }
+}
+
+private struct LiveReadingProgressBar: View {
+    let vm: PrompterViewModel
+    var body: some View { ReadingProgressBar(fraction: vm.readFraction) }
 }

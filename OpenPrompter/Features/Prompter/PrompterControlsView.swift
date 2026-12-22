@@ -149,6 +149,7 @@ struct PrompterControlsView: View {
             .frame(height: buttonHeight + 4)
             .glassSurface(in: RoundedRectangle(cornerRadius: corner, style: .continuous), interactive: false)
         }
+        .selfDrawnButtons()
         .padding(.horizontal, 10)
     }
 }

@@ -173,11 +173,13 @@ struct SettingsHomeView: View {
             }
             .navigationTitle("settings")
             .inlineNavigationTitle()
+            #if os(iOS)
             .toolbar {
                 ToolbarItem(placement: .leadingBar) {
                     Button("Done") { dismiss() }
                 }
             }
+            #endif
         }
     }
 

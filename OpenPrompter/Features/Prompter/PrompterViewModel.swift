@@ -21,6 +21,14 @@ import SwiftUI
 struct BlockFrame: Equatable {
     let minY: CGFloat
     let height: CGFloat
+
+    /// True when no block moved or resized by more than rounding noise.
+    static func sameLayout(_ a: [Int: BlockFrame], _ b: [Int: BlockFrame]) -> Bool {
+        a.count == b.count && a.allSatisfy { index, old in
+            guard let new = b[index] else { return false }
+            return abs(old.minY - new.minY) <= 1.5 && abs(old.height - new.height) <= 1.5
+        }
+    }
 }
 
 /// 2.0.6: SwiftUI PreferenceKey that aggregates per-block frames

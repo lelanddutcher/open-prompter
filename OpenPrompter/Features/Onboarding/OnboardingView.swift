@@ -13,36 +13,23 @@ struct OnboardingView: View {
     @Environment(AppState.self) private var state
     @State private var page: Int = 0
 
+    #if os(macOS)
+    private static let syncBody = "Edit a script in any app and the change shows up here. Keep the folder in iCloud Drive and your iPhone and iPad see it too."
+    private static let syncNote = "iCloud is fastest. Dropbox and Google Drive take longer. Refresh Now in the script list's menu forces an update."
+    #else
+    private static let syncBody = "Edit on your Mac and the file shows up here, usually within a minute depending on your sync service."
+    private static let syncNote = "iCloud is fastest. Dropbox and Google Drive take longer. Pull down on the script list to force a refresh."
+    #endif
+
     var body: some View {
         VStack(spacing: 0) {
-            TabView(selection: $page) {
-                slide(
-                    index: 0,
-                    pathLabel: "## hello.md",
-                    title: "Open Prompter",
-                    body: "A free teleprompter for the markdown files you already have.",
-                    subdued: "No account. No subscription. Or just paste a script.",
-                    isWordmark: true
-                )
-
-                slide(
-                    index: 1,
-                    pathLabel: "## what-is-markdown.md",
-                    title: "What's a markdown file?",
-                    body: "A plain text file with a .md extension. Obsidian, Bear, iA Writer, VS Code, even TextEdit can open one.",
-                    subdued: "Universal, human-readable, yours forever. Open Prompter reads them as-is."
-                )
-
-                slide(
-                    index: 2,
-                    pathLabel: "## how-it-syncs.md",
-                    title: "How it syncs",
-                    body: "Edit on your Mac and the file shows up here, usually within a minute depending on your sync service.",
-                    subdued: "iCloud is fastest. Dropbox and Google Drive take longer. Pull down on the script list to force a refresh."
-                )
-            }
             #if os(iOS)
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            TabView(selection: $page) { slides }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+            #else
+            // A Mac TabView has no paging style; it drew an empty tab bar in
+            // the title bar. Show the current slide alone.
+            macSlide
             #endif
 
             HStack(spacing: 8) {
@@ -77,11 +64,73 @@ struct OnboardingView: View {
                 .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.05))
                 .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd, style: .continuous))
             }
+            .selfDrawnButtons()
             .padding(.horizontal, 24)
             .padding(.bottom, 28)
         }
         .background(Theme.bg)
     }
+
+    @ViewBuilder
+    private var slides: some View {
+        slide(
+            index: 0,
+            pathLabel: "## hello.md",
+            title: "Open Prompter",
+            body: "A free teleprompter for the markdown files you already have.",
+            subdued: "No account. No subscription. Or just paste a script.",
+            isWordmark: true
+        )
+
+        slide(
+            index: 1,
+            pathLabel: "## what-is-markdown.md",
+            title: "What's a markdown file?",
+            body: "A plain text file with a .md extension. Obsidian, Bear, iA Writer, VS Code, even TextEdit can open one.",
+            subdued: "Universal, human-readable, yours forever. Open Prompter reads them as-is."
+        )
+
+        slide(
+            index: 2,
+            pathLabel: "## how-it-syncs.md",
+            title: "How it syncs",
+            body: Self.syncBody,
+            subdued: Self.syncNote
+        )
+    }
+
+    #if os(macOS)
+    @ViewBuilder
+    private var macSlide: some View {
+        switch page {
+        case 0:
+            slide(
+            index: 0,
+            pathLabel: "## hello.md",
+            title: "Open Prompter",
+            body: "A free teleprompter for the markdown files you already have.",
+            subdued: "No account. No subscription. Or just paste a script.",
+            isWordmark: true
+        )
+        case 1:
+        slide(
+            index: 1,
+            pathLabel: "## what-is-markdown.md",
+            title: "What's a markdown file?",
+            body: "A plain text file with a .md extension. Obsidian, Bear, iA Writer, VS Code, even TextEdit can open one.",
+            subdued: "Universal, human-readable, yours forever. Open Prompter reads them as-is."
+        )
+        default:
+        slide(
+            index: 2,
+            pathLabel: "## how-it-syncs.md",
+            title: "How it syncs",
+            body: Self.syncBody,
+            subdued: Self.syncNote
+        )
+        }
+    }
+    #endif
 
     private func advance() {
         if page < 2 {

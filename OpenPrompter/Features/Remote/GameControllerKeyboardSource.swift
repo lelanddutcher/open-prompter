@@ -140,6 +140,11 @@ final class GameControllerKeyboardSource: RemoteEventSource {
             // `.onKeyPress(phases: .down)`. `pressed == false` is the release.
             guard pressed else { return }
             MainActor.assumeIsolated {
+                // ⌘ shortcuts belong to the menu. Without this, ⌘⇧M ran the
+                // menu's Mirror and the bare "m" binding: on, then off.
+                let keys = GCKeyboard.coalesced?.keyboardInput
+                if keys?.button(forKeyCode: .leftGUI)?.isPressed == true
+                    || keys?.button(forKeyCode: .rightGUI)?.isPressed == true { return }
                 self?.handle(keyCode: keyCode)
             }
         }
@@ -155,7 +160,8 @@ final class GameControllerKeyboardSource: RemoteEventSource {
     /// Translate a `GCKeyCode` into a `RemoteKey`, record it for capture,
     /// look up the bound event, and publish. `internal` so unit tests can
     /// exercise the mapping + publish path without a live keyboard.
-    func handle(keyCode: GCKeyCode) {
+    @discardableResult
+    func handle(keyCode: GCKeyCode) -> Bool {
         // Fall back to `.rawKey` rather than dropping the press. Previously an
         // unmapped key code returned HERE — before `onCapture` below — so the
         // "learn your remote" wizard never saw it and sat on "waiting for a
@@ -168,8 +174,9 @@ final class GameControllerKeyboardSource: RemoteEventSource {
         remoteCaptureLog.info("gckeyboard.handle key=\(remoteKey.id, privacy: .public) → onCapture hook=\(self.onCapture != nil, privacy: .public)")
         #endif
         onCapture?(remoteKey)
-        guard let event = store.event(for: remoteKey) else { return }
+        guard let event = store.event(for: remoteKey) else { return false }
         bus.publish(event)
+        return true
     }
 
     /// `GCKeyCode → RemoteKey`. Covers the navigation keys presenter remotes

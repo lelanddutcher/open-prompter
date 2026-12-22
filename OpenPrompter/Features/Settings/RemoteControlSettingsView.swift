@@ -110,11 +110,13 @@ struct RemoteControlSettingsView: View {
                     .foregroundStyle(Theme.dim)
                 #endif
 
+                #if os(iOS)   // Mac volume keys belong to the system
                 Toggle("use volume buttons", isOn: $useVolumeButtons)
                     .disabled(!remoteEnabled)
                 Text("use volume buttons to control prompter. disables volume adjustment inside the prompter while active. some cheap clickers (AB Shutter 3) only emit volume up — turn this on if your remote isn't otherwise detected. off by default.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
+                #endif
 
                 Text("voiceover intercepts arrow keys before the app sees them, so some shortcuts won't fire while voiceover is on. keyboard, space, and return still work.")
                     .font(.system(size: 12))
@@ -172,8 +174,13 @@ struct RemoteControlSettingsView: View {
                     }
                 }
             } footer: {
+                #if os(macOS)
+                Text("works with any paired clicker or presenter that types keys.")
+                    .font(.system(size: 12))
+                #else
                 Text("works with any paired remote. for a volume-button clicker (e.g. AB Shutter 3, BLE-M5 shutter), turn on 'use volume buttons' above first so the wizard can hear it.")
                     .font(.system(size: 12))
+                #endif
             }
 
             Section("advanced bindings") {
@@ -235,15 +242,24 @@ struct RemoteControlSettingsView: View {
     /// forward-compatible keys are not hidden.
     private var visibleKeys: [RemoteKey] {
         let base = RemoteBindingStore.configurableKeys.filter { key in
+            #if os(macOS)
+            // Neither drives the Mac prompter; see `PrompterPointer`.
+            if key.requiresVolumeOptIn { return false }
+            return ![.mouseClick, .mouseRightClick, .mouseMiddleClick].contains(key)
+            #else
             if key.requiresVolumeOptIn {
                 return useVolumeButtons
             }
             return true
+            #endif
         }
         let extras = bindings.allBindings
             .map(\.key)
             .filter { key in
-                !base.contains(key) && (!key.requiresVolumeOptIn || useVolumeButtons)
+                #if os(macOS)
+                if key.requiresVolumeOptIn || [.mouseClick, .mouseRightClick, .mouseMiddleClick].contains(key) { return false }
+                #endif
+                return !base.contains(key) && (!key.requiresVolumeOptIn || useVolumeButtons)
             }
             .sorted { $0.id < $1.id }
         return base + extras
@@ -545,7 +561,9 @@ struct RemoteInputCaptureView: View {
                 }
             )
             mouseSource = mouse
+            #if os(iOS)   // a Mac's own mouse is not a remote
             mouse.start()
+            #endif
 
             let media = MediaCommandSource(
                 bus: captureBus,

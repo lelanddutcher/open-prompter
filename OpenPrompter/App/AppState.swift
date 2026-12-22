@@ -161,6 +161,21 @@ final class AppState {
         Prefs.lastFileURL = file.url.absoluteString
     }
 
+    #if os(macOS)
+    /// File → New Script. The root view presents the editor.
+    var wantsNewScript = false
+
+    /// A single script opened from the File menu or dropped on the window.
+    /// The sandbox grant covers that file only; the library folder is
+    /// untouched. The previous file's grant is released first.
+    private var openDocumentURL: URL?
+    func openDocument(_ url: URL) {
+        openDocumentURL?.stopAccessingSecurityScopedResource()
+        openDocumentURL = url.startAccessingSecurityScopedResource() ? url : nil
+        open(ScriptFile.newlyCreated(at: url))
+    }
+    #endif
+
     func closeScript() {
         route = .library
     }

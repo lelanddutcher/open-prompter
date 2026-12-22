@@ -15,9 +15,15 @@ extension View {
     /// hairline. Pass `tint` for active/prominent states (tinted glass on
     /// 26+, solid fill below); `interactive: true` for tappable surfaces so
     /// the glass reacts to touch.
+    ///
+    /// Mac: tinted glass loses its tint when another window has focus, which
+    /// is the normal case for a floating prompter, and left dark text on dark
+    /// glass. Active states use the solid fill there.
     @ViewBuilder
     func glassSurface<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = true) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
+        if Self.solidActiveSurfaces, let tint {
+            self.background(tint, in: shape)
+        } else if #available(iOS 26.0, macOS 26.0, *) {
             self.glassEffect(opLiquidGlass(tint: tint, interactive: interactive), in: shape)
         } else {
             self
@@ -33,4 +39,14 @@ private func opLiquidGlass(tint: Color?, interactive: Bool) -> Glass {
     if let tint { glass = glass.tint(tint) }
     if interactive { glass = glass.interactive() }
     return glass
+}
+
+private extension View {
+    static var solidActiveSurfaces: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return false
+        #endif
+    }
 }

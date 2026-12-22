@@ -102,6 +102,7 @@ struct ReadingSettingsView: View {
                 .onChange(of: showReadingProgressBar) { _, new in
                     Prefs.showReadingProgressBar = new
                 }
+                #if os(iOS)   // on a Mac, holding and moving always scrolls
                 Toggle(isOn: $scrollWhilePlaying) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("scroll while playing")
@@ -110,6 +111,7 @@ struct ReadingSettingsView: View {
                             .foregroundStyle(Theme.dim)
                     }
                 }
+                #endif
             }
 
             Section("defaults") {

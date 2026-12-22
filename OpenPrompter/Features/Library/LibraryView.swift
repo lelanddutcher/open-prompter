@@ -83,9 +83,13 @@ struct LibraryView: View {
                         .accessibilityIdentifier("library.new")
 
                         Menu {
+                            #if os(macOS)
+                            SettingsLink { Label("Settings…", systemImage: "gearshape") }
+                            #else
                             Button("Settings", systemImage: "gearshape") {
                                 showSettings = true
                             }
+                            #endif
                             Button("Change Folder", systemImage: "folder") {
                                 state.returnToPicker()
                             }

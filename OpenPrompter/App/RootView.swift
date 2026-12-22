@@ -27,6 +27,9 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: routeKey)
+        #if os(macOS)
+        .modifier(MacRootBehavior(appState: state))
+        #endif
         // `userFacingError` was set by voice, folder and remote failures but
         // never displayed, so those failures were silent: voice tracking
         // "started then stopped" with its reason (e.g. no on-device speech

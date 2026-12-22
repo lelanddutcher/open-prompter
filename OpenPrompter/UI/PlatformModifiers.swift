@@ -31,6 +31,17 @@ extension View {
         #endif
     }
 
+    /// Buttons that draw their own surface. iOS buttons are borderless by
+    /// default; a Mac button adds a grey system box behind the label.
+    @ViewBuilder
+    func selfDrawnButtons() -> some View {
+        #if os(iOS)
+        self
+        #else
+        buttonStyle(.plain)
+        #endif
+    }
+
     /// Hide the status bar. macOS has none inside a window.
     @ViewBuilder
     func hiddenStatusBar() -> some View {

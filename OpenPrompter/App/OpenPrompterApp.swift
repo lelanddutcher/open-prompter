@@ -12,6 +12,9 @@ import SwiftData
 @main
 struct OpenPrompterApp: App {
     @State private var appState = AppState()
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var macDelegate
+    #endif
     // Driven by the `appearance` pref. UserDefaults-backed so flipping this
     // from Settings updates the scene colorScheme immediately, and the same
     // storage is mirrored to iCloud KVS by UbiquitousPrefsMirror.
@@ -56,11 +59,23 @@ struct OpenPrompterApp: App {
     }()
 
     var body: some Scene {
-        WindowGroup {
+        #if os(macOS)
+        mainWindow
+        macExtraScenes
+        #else
+        mainWindow
+        #endif
+    }
+
+    private var mainWindow: some Scene {
+        WindowGroup(id: "main") {
             RootView()
                 .environment(appState)
                 .preferredColorScheme(preferredScheme)
                 .onAppear {
+                    #if os(macOS)
+                    MacAppDelegate.appState = appState
+                    #endif
                     UbiquitousPrefsMirror.start()
                     if UserDefaults.standard.bool(forKey: PrefKey.deviceRemoteHostEnabled.rawValue) {
                         DeviceRemoteHost.shared.start()
@@ -70,6 +85,9 @@ struct OpenPrompterApp: App {
                 // Floor keeps the reading area above the bottom controls;
                 // the ideal size is what a new window opens at.
                 .frame(minWidth: 420, idealWidth: 760, minHeight: 560, idealHeight: 980)
+                // The Mac's default form style is two hugging columns that
+                // ran off both sides of the window. Sheets inherit this.
+                .formStyle(.grouped)
                 .background(MacWindowBehavior(
                     floats: macFloatWindow,
                     hiddenFromCapture: macHideFromCapture
@@ -108,20 +126,34 @@ struct OpenPrompterApp: App {
         .commands { PrompterCommands() }
         #if os(macOS)
         .commands { MacWindowCommands() }
+        .commands { MacFileCommands(appState: appState) }
         #endif
+    }
 
-        #if os(macOS)
+    #if os(macOS)
+    @SceneBuilder
+    private var macExtraScenes: some Scene {
+        // Open Prompter → Settings… (⌘,), reachable with a script open too.
+        Settings {
+            SettingsView()
+                .environment(appState)
+                .preferredColorScheme(preferredScheme)
+                .formStyle(.grouped)
+                .frame(width: 560, height: 640)
+        }
+
         // Remote control for an iPhone or iPad prompter. Its own window so
         // it can sit beside the script or on another display.
         Window("Remote Control", id: DeviceRemoteWindow.id) {
             NavigationStack { DeviceRemoteControlView() }
                 .environment(appState)
                 .preferredColorScheme(preferredScheme)
+                .formStyle(.grouped)
                 .frame(minWidth: 380, idealWidth: 420, minHeight: 520, idealHeight: 640)
         }
         .defaultSize(width: 420, height: 640)
-        #endif
     }
+    #endif
 
     /// Nil means "follow the system", which lets iOS pick light/dark.
     /// Otherwise, honor the user's explicit choice.

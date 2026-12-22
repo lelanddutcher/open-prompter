@@ -455,7 +455,9 @@ struct RemoteWizardView: View {
             onRawPointer: { _, _ in sawPointerMovement = true }
         )
         mouseSource = mouse
+        #if os(iOS)   // a Mac's own mouse is not a remote
         mouse.start()
+        #endif
 
         let media = MediaCommandSource(
             bus: captureBus,
