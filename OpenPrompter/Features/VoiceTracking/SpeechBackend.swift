@@ -204,8 +204,14 @@ final class SFSpeechBackend: SpeechBackend {
         // instead of racing `setCategory` directly. Best-effort — the engine
         // may still start on the system route, and `engine.start()` throws
         // if not.
+        #if DEBUG
+        if feedFileIfRequested(into: request) { return true }
+        #endif
         _ = AudioSessionCoordinator.shared.claim(.voiceTracking, configuration: .capture)
         let engine = AVAudioEngine()
+        #if os(macOS)
+        MacAudioInput.applyPick(to: engine)
+        #endif
         let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else { return false }
@@ -234,6 +240,27 @@ final class SFSpeechBackend: SpeechBackend {
     }
 
     #if DEBUG
+    /// `-voiceFeedFile reading.aiff`: a recording in Documents stands in for
+    /// the microphone, at real-time pace, so voice tracking can be checked
+    /// end to end in a silent room.
+    private func feedFileIfRequested(into request: SFSpeechAudioBufferRecognitionRequest) -> Bool {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-voiceFeedFile"), i + 1 < args.count else { return false }
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(args[i + 1])
+        guard let file = try? AVAudioFile(forReading: url) else { return false }
+        nonisolated(unsafe) let request = request
+        Task.detached {
+            let frames = AVAudioFrameCount(file.processingFormat.sampleRate / 10)
+            while let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames),
+                  (try? file.read(into: buffer, frameCount: frames)) != nil, buffer.frameLength > 0 {
+                request.append(buffer)
+                SFSpeechBackend.debugTapBuffers += 1
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        return true
+    }
+
     nonisolated(unsafe) static var debugTapBuffers = 0
     nonisolated(unsafe) static var debugTapPeak: Float = 0
     nonisolated(unsafe) static var debugTapFormat = ""

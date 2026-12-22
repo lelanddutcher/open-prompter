@@ -90,6 +90,7 @@ enum RecordingSoak {
                 "userFacingError": appState.userFacingError ?? NSNull(),
                 "audioLevel": Double(tracker.audioLevel),
                 "heard": tracker.lastTranscription,
+                "cursor": tracker.currentCursor,
                 "tapBuffers": SFSpeechBackend.debugTapBuffers,
                 "tapPeak": Double(SFSpeechBackend.debugTapPeak),
                 "tapFormat": SFSpeechBackend.debugTapFormat
@@ -220,9 +221,12 @@ enum RecordingSoak {
         let url = writeReport(samples: samples, seconds: seconds,
                               finalPhase: "\(appState.recordingState.phase)")
         log.notice("SOAK DONE \(url.path, privacy: .public)")
-        if FakeCamera.isEnabled || DeviceFramingVerifier.isEnabled {
-            await verifyFakeTake(since: takeStarted, previewAspect: previewAspect)
-        }
+        #if os(iOS)
+        let verifies = FakeCamera.isEnabled || DeviceFramingVerifier.isEnabled
+        #else
+        let verifies = FakeCamera.isEnabled
+        #endif
+        if verifies { await verifyFakeTake(since: takeStarted, previewAspect: previewAspect) }
     }
 
     /// Wait for the saved take, then check it (see `FakeCameraVerifier`).

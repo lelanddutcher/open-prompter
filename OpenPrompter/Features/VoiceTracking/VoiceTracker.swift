@@ -410,7 +410,7 @@ final class VoiceTracker {
         // Speech permission alone is not enough: with the microphone denied
         // the recognizer hears silence and voice looks broken for no reason.
         if !suppressDeviceWork, AVAudioApplication.shared.recordPermission == .denied {
-            lastFailureReason = "Voice tracking needs the microphone. Turn on Settings → Open Prompter → Microphone, then try again."
+            lastFailureReason = "Voice tracking needs the microphone. \(Self.micSettingPath), then try again."
             return false
         }
 
@@ -459,7 +459,7 @@ final class VoiceTracker {
         // task fails. Do not delete this, but do not trust it either.
         if let probe = SFSpeechRecognizer(locale: Self.recognitionLocale()),
            !probe.supportsOnDeviceRecognition {
-            lastFailureReason = "On-device dictation isn't available on this device, and Open Prompter never sends audio off-device. Turn on Settings → General → Keyboard → Enable Dictation, then try again. On a managed or school device this may be blocked by policy."
+            lastFailureReason = "On-device dictation isn't available on this device, and Open Prompter never sends audio off-device. \(Self.dictationSettingPath), then try again. On a managed or school device this may be blocked by policy."
             return false
         }
 
@@ -567,9 +567,17 @@ final class VoiceTracker {
     /// on-device (`requiresOnDeviceRecognition = true`) because the app
     /// promises audio never leaves the device, so there is no silent server
     /// fallback to take. The honest resolution is to say what is wrong.
+    #if os(macOS)
+    nonisolated private static let micSettingPath = "Turn on Open Prompter in System Settings → Privacy & Security → Microphone"
+    nonisolated private static let dictationSettingPath = "Turn on System Settings → Keyboard → Dictation"
+    #else
+    nonisolated private static let micSettingPath = "Turn on Settings → Open Prompter → Microphone"
+    nonisolated private static let dictationSettingPath = "Turn on Settings → General → Keyboard → Enable Dictation"
+    #endif
+
     nonisolated static func userFacingMessage(forBackendError raw: String) -> String {
         if raw.contains("kLSRErrorDomain") || raw.lowercased().contains("failed to initialize recognizer") {
-            return "Voice tracking needs Apple's on-device speech model, and it couldn't start on this device. Open Settings → General → Keyboard → Dictation, turn it on, and make sure your English is downloaded, then try again. Open Prompter only uses on-device speech, so it never falls back to sending audio to a server."
+            return "Voice tracking needs Apple's on-device speech model, and it couldn't start on this device. \(Self.dictationSettingPath), and make sure your English is downloaded, then try again. Open Prompter only uses on-device speech, so it never falls back to sending audio to a server."
         }
         if raw.lowercased().contains("no speech") || raw.contains("1110") {
             return "Voice tracking didn't hear any speech. Check the microphone isn't muted or in use by another app."

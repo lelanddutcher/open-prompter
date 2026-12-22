@@ -197,6 +197,18 @@ enum OrientationPolicy {
         return CGAffineTransform(rotationAngle: d * .pi / 180)
     }
 
+    /// True where the camera delivers upright frames. iPhone and iPad
+    /// sensors deliver sideways pixels that the writer must turn; a Mac
+    /// camera (built in, USB, Continuity) does not, so the iPhone rotation
+    /// table must not touch it (Mac takes were saved turned 90°).
+    static let cameraFramesAreUpright: Bool = {
+        #if os(macOS)
+        return true
+        #else
+        return false
+        #endif
+    }()
+
     /// Horizontal (left↔right) flip in DISPLAY space — the selfie-mirror
     /// (3.1 item 3). Composed LAST so it mirrors the already-upright frame
     /// about its vertical axis regardless of the rotation that preceded it.

@@ -264,6 +264,9 @@ final class SpeechAnalyzerBackend: SpeechBackend {
     ) -> Bool {
         _ = AudioSessionCoordinator.shared.claim(.voiceTracking, configuration: .capture)
         let engine = AVAudioEngine()
+        #if os(macOS)
+        MacAudioInput.applyPick(to: engine)
+        #endif
         let inputNode = engine.inputNode
         let micFormat = inputNode.outputFormat(forBus: 0)
         guard micFormat.sampleRate > 0 else { return false }

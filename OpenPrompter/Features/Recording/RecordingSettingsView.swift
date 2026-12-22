@@ -114,8 +114,13 @@ struct RecordingSettingsView: View {
                 }
 
                 Picker("preferred input", selection: $pinnedMic) {
+                    #if os(macOS)
+                    // Both iPhone rows mean "the system default" on a Mac.
+                    Text("system default").tag("builtin")
+                    #else
                     Text("auto").tag("auto")
                     Text("built-in").tag("builtin")
+                    #endif
                     ForEach(routeMonitor.selectableInputs) { input in
                         Text(input.displayName).tag(input.id)
                     }
@@ -143,6 +148,9 @@ struct RecordingSettingsView: View {
                 // (Bluetooth allowed, not activated) while the picker is on
                 // screen so AirPods and other headsets are listed.
                 .onAppear {
+                    #if os(macOS)
+                    if pinnedMic == "auto" { pinnedMic = "builtin" }
+                    #endif
                     AudioSessionCoordinator.shared.claim(.inputDiscovery, configuration: .inputDiscovery)
                     routeMonitor.refresh()
                     rememberPinnedMicName()
@@ -165,9 +173,15 @@ struct RecordingSettingsView: View {
                         .foregroundStyle(Theme.dim)
                         .accessibilityIdentifier("settings.micSource.disconnected")
                 }
+                #if os(macOS)
+                Text("recording and voice tracking both use this mic. system default follows System Settings → Sound.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+                #else
                 Text("auto lets ios pick — it can grab whatever bluetooth headset you have nearby. built-in is safer if you keep airpods on your desk.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
+                #endif
 
                 // Selfie-mirror for the FILE. Worded to keep it clearly apart
                 // from the in-prompter mirror chip, which flips only what is
@@ -180,6 +194,7 @@ struct RecordingSettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
 
+                #if os(iOS)   // Mac cameras have no stabilization modes
                 GatedMenuPicker(
                     title: "stabilization",
                     identifier: "settings.stabilization",
@@ -193,6 +208,7 @@ struct RecordingSettingsView: View {
                 Text("off is best when the phone is mounted. standard helps for hand-held.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
+                #endif
 
                 Picker("countdown", selection: $countdownRaw) {
                     ForEach(RecordingCountdown.allCases, id: \.rawValue) { c in
@@ -205,10 +221,11 @@ struct RecordingSettingsView: View {
                 Toggle("photos library", isOn: .constant(true))
                     .disabled(true)
                 Toggle("also save next to script", isOn: $saveToScriptFolder)
-                Text("saves a copy of each recording into the same folder as your script. files app handles uploading to icloud automatically if your script lives there.")
+                Text("saves a copy of each recording into the same folder as your script. if that folder is in icloud drive, icloud uploads it for you.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
 
+                #if os(iOS)   // the tally light is the only indicator on a Mac
                 // Recording indicator
                 Picker("recording indicator", selection: $indicatorRaw) {
                     if RecordingIndicatorPref.deviceSupportsLiveActivity {
@@ -223,6 +240,7 @@ struct RecordingSettingsView: View {
                      : "this device doesn't support dynamic island, so only the in-app tally light is available.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.dim)
+                #endif
             }
         }
         .onAppear { settleCombination() }
@@ -240,10 +258,18 @@ struct RecordingSettingsView: View {
 
     private var capabilities: RecordingCapabilities { CameraStore.recordingCapabilities() }
 
+    #if os(macOS)
+    private static let openGateNote = "open gate keeps everything the camera sees. reframe in post."
+    private static let shapeNote = "the shape is the video you get, cut from the middle of the camera's picture."
+    #else
+    private static let openGateNote = "open gate keeps the whole sensor and follows how you hold the phone. reframe in post."
+    private static let shapeNote = "the shape is the video you get, upright or sideways. the crop is set when you press record."
+    #endif
+
     private var aspectFootnote: String {
         aspect == .openGate
-            ? "open gate keeps the whole sensor and follows how you hold the phone. reframe in post."
-            : "the shape is the video you get, upright or sideways. the crop is set when you press record."
+            ? Self.openGateNote
+            : Self.shapeNote
     }
 
     /// Settles a stored combination the camera cannot do (a pick made in an

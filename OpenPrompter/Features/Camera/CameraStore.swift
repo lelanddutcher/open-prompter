@@ -348,8 +348,7 @@ final class CameraStore {
                 Self.captureDynamicAspectRaw = target._dynamicAspectRaw
                 self._requestedDynamicAspectRaw = target._dynamicAspectRaw
                 self.publishCaptureSize(target.format, raw: target._dynamicAspectRaw)
-                device.activeVideoMinFrameDuration = rate.frameDuration
-                device.activeVideoMaxFrameDuration = rate.frameDuration
+                Self.lockFrameRate(rate, on: device)
                 device.unlockForConfiguration()
             } catch {}
             self.session.commitConfiguration()
@@ -587,6 +586,29 @@ final class CameraStore {
         await reconcileSession()
     }
 
+    #if os(macOS)
+    /// Rebuild the session on the camera `selectFrontCameraDevice` picks now:
+    /// after a new pick in Settings, or a camera plugged in or out. Never
+    /// during a take.
+    func restartForCameraChange() async {
+        guard style != .off, sceneActive, _videoDataOutput?.sampleBufferDelegate == nil,
+              Self.selectFrontCameraDevice()?.uniqueID != currentVideoDevice?.uniqueID else { return }
+        sceneActive = false
+        await reconcileSession()
+        sceneActive = true
+        await reconcileSession()
+    }
+
+    /// Set when the camera was asked for and none could start, so the
+    /// prompter can say so. Turning the chip back off in silence read as a
+    /// dead button.
+    private(set) var cameraUnavailable = false
+    func consumeCameraUnavailable() -> Bool {
+        defer { cameraUnavailable = false }
+        return cameraUnavailable
+    }
+    #endif
+
     // MARK: - Serial session reconciliation
 
     /// Drive the AVCaptureSession toward `shouldSessionRun` through a SINGLE
@@ -637,6 +659,9 @@ final class CameraStore {
                     if style != .off {
                         style = .off
                         persistStyle()
+                        #if os(macOS)
+                        cameraUnavailable = true
+                        #endif
                         #if DEBUG
                         behindLog.error(
                             "performStart produced no running session — reverting style to off"
@@ -913,6 +938,14 @@ final class CameraStore {
             #if DEBUG
             print("[CameraStore] No format supports \(framerate.fps) fps; using device default.")
             #endif
+            // Still a working camera (a webcam fixed at 25 fps, say): publish
+            // its size so the preview is shaped right, and attach the mic and
+            // outputs so it can record.
+            _requestedDynamicAspectRaw = nil
+            Self.captureDynamicAspectRaw = nil
+            publishCaptureSize(device.activeFormat, raw: nil)
+            attachAudioInputLocked()
+            attachDataOutputsLocked()
             return
         }
 
@@ -958,8 +991,7 @@ final class CameraStore {
             // Pin the framerate while we're inside lockForConfiguration —
             // we already verified the chosen format supports `fps` in
             // selectOpenGateFormat, so it's safe to lock both bounds.
-            device.activeVideoMinFrameDuration = framerate.frameDuration
-            device.activeVideoMaxFrameDuration = framerate.frameDuration
+            Self.lockFrameRate(framerate, on: device)
 
             device.unlockForConfiguration()
         } catch {
@@ -997,6 +1029,26 @@ final class CameraStore {
         // the OS re-applied. Pre-attaching means REC tap never opens a
         // session-config bracket — the preview can't reshape mid-take.
         attachDataOutputsLocked()
+    }
+
+    /// Lock the rate, clamped to the exact durations the active format
+    /// allows. Webcams report rates like 30.00003 fps, and setting 1/30 s on
+    /// such a range raises an Objective-C exception, which ends the app.
+    /// Call inside `lockForConfiguration`.
+    nonisolated private static func lockFrameRate(_ rate: RecordingFramerate, on device: AVCaptureDevice) {
+        let fps = Double(rate.fps)
+        guard let range = device.activeFormat.videoSupportedFrameRateRanges.first(where: {
+            fps >= $0.minFrameRate - 0.01 && fps <= $0.maxFrameRate + 0.01
+        }) else { return }
+        let duration = clampedFrameDuration(rate.frameDuration, min: range.minFrameDuration, max: range.maxFrameDuration)
+        device.activeVideoMinFrameDuration = duration
+        device.activeVideoMaxFrameDuration = duration
+    }
+
+    nonisolated static func clampedFrameDuration(_ wanted: CMTime, min: CMTime, max: CMTime) -> CMTime {
+        if CMTimeCompare(wanted, min) < 0 { return min }
+        if CMTimeCompare(wanted, max) > 0 { return max }
+        return wanted
     }
 
     /// Pre-attach the video + audio data outputs that the recording
@@ -1108,12 +1160,40 @@ final class CameraStore {
     #if os(iOS)
     nonisolated private static let frontCameraDeviceTypes: [AVCaptureDevice.DeviceType] =
         [.builtInWideAngleCamera, .builtInUltraWideCamera]
-    #else
-    nonisolated private static let frontCameraDeviceTypes: [AVCaptureDevice.DeviceType] =
-        [.builtInWideAngleCamera]
+    #endif
+
+    /// The camera picked in Settings while it is connected, else the one
+    /// macOS prefers, else whatever is there. Pure.
+    nonisolated static func pickMacCamera(ids: [String], pinned: String, systemDefault: String?) -> String? {
+        if ids.contains(pinned) { return pinned }
+        if let systemDefault, ids.contains(systemDefault) { return systemDefault }
+        return ids.first
+    }
+
+    #if os(macOS)
+    /// Every camera this Mac can use: built in, USB / display webcams, and
+    /// an iPhone over Continuity Camera. Searched by type with no position:
+    /// the iPhone's front-camera search only ever found a built-in camera,
+    /// so a desktop Mac or an external webcam had no camera at all.
+    nonisolated static func macCameras() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
+            mediaType: .video,
+            position: .unspecified
+        ).devices
+    }
     #endif
 
     nonisolated static func selectFrontCameraDevice() -> AVCaptureDevice? {
+        #if os(macOS)
+        let cameras = macCameras()
+        let id = pickMacCamera(
+            ids: cameras.map(\.uniqueID),
+            pinned: UserDefaults.standard.string(forKey: PrefKey.macCameraID.rawValue) ?? "",
+            systemDefault: AVCaptureDevice.default(for: .video)?.uniqueID
+        )
+        return cameras.first { $0.uniqueID == id }
+        #else
         // Build a discovery session probing both device types so iPhone 17's
         // ultra-wide square sensor is visible alongside the legacy wide-angle.
         let discovery = AVCaptureDevice.DiscoverySession(
@@ -1151,6 +1231,7 @@ final class CameraStore {
             return wide
         }
         return candidates.first
+        #endif
     }
 
     /// Tiered open-gate format selection.
@@ -1537,8 +1618,22 @@ final class CameraStore {
     /// What this camera can do together. Computed once from the format list;
     /// the formats of a built-in camera do not change while the app runs.
     nonisolated static func recordingCapabilities() -> RecordingCapabilities {
-        cachedCapabilities
+        #if os(macOS)
+        // Mac cameras come and go; cache per camera.
+        guard let device = selectFrontCameraDevice() else { return .unrestricted }
+        if let known = macCapabilities.withLock({ $0[device.uniqueID] }) { return known }
+        let found = capabilities(for: device.formats)
+        macCapabilities.withLock { $0[device.uniqueID] = found }
+        return found
+        #else
+        return cachedCapabilities
+        #endif
     }
+
+    #if os(macOS)
+    nonisolated private static let macCapabilities =
+        OSAllocatedUnfairLock<[String: RecordingCapabilities]>(initialState: [:])
+    #endif
 
     nonisolated private static let cachedCapabilities: RecordingCapabilities = {
         #if DEBUG

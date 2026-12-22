@@ -1812,6 +1812,8 @@ final class RecordingSession {
         if suppressDeviceWork { return true }
         #if DEBUG
         if FakeCamera.isEnabled { return true }   // no Photos prompt in the simulator run
+        // Mac QA takes: keep test footage out of the user's Photos.
+        if ProcessInfo.processInfo.arguments.contains("-skipPhotosSave") { return true }
         #if os(iOS)
         if DeviceFramingVerifier.isEnabled { return true }   // matrix takes stay out of Photos
         #endif

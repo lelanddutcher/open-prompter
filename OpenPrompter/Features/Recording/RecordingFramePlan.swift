@@ -57,7 +57,8 @@ struct RecordingFramePlan: Equatable {
         bufferHeight: Int,
         mirrored: Bool,
         resolution: RecordingResolution,
-        portraitPixelsAreUpright: Bool = false
+        portraitPixelsAreUpright: Bool = false,
+        framesAreUpright: Bool = OrientationPolicy.cameraFramesAreUpright
     ) -> RecordingFramePlan {
         var bufferShape = OrientationPolicy.BufferShape.from(width: bufferWidth, height: bufferHeight) ?? .landscape
         // A portrait buffer from a dynamic 9:16 / 3:4 reshape carries
@@ -65,7 +66,9 @@ struct RecordingFramePlan: Equatable {
         // iPhone 17 2160×3840 strip at 60 fps) carries sensor-natural pixels
         // like every landscape buffer and needs the same +90°.
         if bufferShape == .portrait && !portraitPixelsAreUpright { bufferShape = .landscape }
-        let transform = OrientationPolicy.writerTransform(
+        let transform = framesAreUpright
+            ? (mirrored ? OrientationPolicy.horizontalFlip : .identity)
+            : OrientationPolicy.writerTransform(
             for: OrientationPolicy.captureShape,
             captureDeltaDegrees: captureDeltaDegrees,
             bufferShape: bufferShape,

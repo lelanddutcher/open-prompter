@@ -61,6 +61,9 @@ enum PrefKey: String, CaseIterable {
     /// macOS: while floating, keep the window out of screen sharing,
     /// recordings and screenshots, so a call never shows the script.
     case macHideFromCapture = "pref.mac.hideFromCapture"
+    /// Mac camera pick (`AVCaptureDevice.uniqueID`); empty = the camera macOS
+    /// prefers. Per device.
+    case macCameraID = "pref.mac.cameraID"
     /// Let a Mac, iPad or other iPhone control this device's prompter over
     /// the local network / peer-to-peer. Off by default; per device.
     case deviceRemoteHostEnabled = "pref.deviceRemote.hostEnabled"
@@ -286,6 +289,7 @@ enum PrefKey: String, CaseIterable {
         case .appearance: return Prefs.Appearance.dark.rawValue
         case .macFloatWindow: return false
         case .macHideFromCapture: return true
+        case .macCameraID: return ""
         case .deviceRemoteHostEnabled: return false
         case .remoteEnabled: return true
         case .useVolumeButtons: return false

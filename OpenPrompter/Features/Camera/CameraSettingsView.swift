@@ -20,6 +20,9 @@
 //
 
 import SwiftUI
+#if os(macOS)
+import AVFoundation
+#endif
 
 struct CameraSettingsView: View {
     // @AppStorage so the picker self-heals when the user touches the same
@@ -42,6 +45,9 @@ struct CameraSettingsView: View {
     var body: some View {
         Group {
             Section("camera") {
+                #if os(macOS)
+                MacCameraPicker()
+                #endif
                 Picker("pip starting size", selection: $pipSizeRaw) {
                     ForEach(PipSize.allCases, id: \.rawValue) { size in
                         Text(size.displayName).tag(size.rawValue)
@@ -67,3 +73,40 @@ struct CameraSettingsView: View {
         }
     }
 }
+
+#if os(macOS)
+/// Which camera to use. Lists what is connected now; "automatic" follows
+/// the camera macOS prefers.
+private struct MacCameraPicker: View {
+    @Environment(AppState.self) private var appState
+    @AppStorage(PrefKey.macCameraID.rawValue) private var cameraID: String = ""
+    @State private var cameras: [(id: String, name: String)] = []
+
+    var body: some View {
+        Picker("camera", selection: $cameraID) {
+            Text("automatic").tag("")
+            ForEach(cameras, id: \.id) { Text($0.name).tag($0.id) }
+            if !cameraID.isEmpty, !cameras.contains(where: { $0.id == cameraID }) {
+                Text("your camera (not connected)").tag(cameraID)
+            }
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("settings.macCamera")
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in refresh() }
+        .onChange(of: cameraID) { _, _ in
+            Task { await appState.cameraStore.restartForCameraChange() }
+        }
+        Text(cameras.isEmpty
+             ? "no camera connected. plug in a webcam, or bring your iphone close to use it as the camera."
+             : "webcams, displays with a camera, and an iphone nearby all show up here.")
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.dim)
+    }
+
+    private func refresh() {
+        cameras = CameraStore.macCameras().map { ($0.uniqueID, $0.localizedName) }
+    }
+}
+#endif
