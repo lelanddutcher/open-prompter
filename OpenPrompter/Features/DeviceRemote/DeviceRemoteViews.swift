@@ -26,7 +26,12 @@ struct DeviceRemoteSettingsView: View {
                         Text(spaced(host.code))
                             .font(.system(size: 34, weight: .bold, design: .monospaced))
                             .foregroundStyle(Theme.green)
+                            // Selectable text with its own label sends
+                            // macOS accessibility into endless recursion and
+                            // crashes the app, so only iOS can select it.
+                            #if os(iOS)
                             .textSelection(.enabled)
+                            #endif
                             .accessibilityLabel("Pairing code \(host.code.map(String.init).joined(separator: " "))")
                         Text(hostStateText)
                             .font(.system(size: 12))

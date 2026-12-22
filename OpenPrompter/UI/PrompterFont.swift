@@ -18,6 +18,12 @@
 
 import SwiftUI
 
+#if canImport(UIKit)
+typealias PlatformFont = UIFont
+#else
+typealias PlatformFont = NSFont
+#endif
+
 enum PrompterFont: String, CaseIterable, Identifiable {
     /// Atkinson Hyperlegible — Braille Institute, designed specifically for
     /// low-vision readers. Bundled.
@@ -128,20 +134,17 @@ enum PrompterFont: String, CaseIterable, Identifiable {
     func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular, italic: Bool) -> Font {
         let upright = swiftUIFont(size: size, weight: weight)
         guard italic else { return upright }
-        #if canImport(UIKit)
         if let oblique = synthesizedObliqueFont(size: size, weight: weight) {
             return Font(oblique)
         }
-        #endif
         return upright.italic()
     }
 
-    #if canImport(UIKit)
     /// Synthesize an oblique `UIFont` for the bundled faces that lack an italic
     /// variant. Returns nil for the system faces (System Sans, Verdana, New
     /// York, Brand Mono) — those have real / synthesizable italics, so the
     /// caller falls back to SwiftUI's `.italic()` which picks the designed slant.
-    private func synthesizedObliqueFont(size: CGFloat, weight: Font.Weight) -> UIFont? {
+    private func synthesizedObliqueFont(size: CGFloat, weight: Font.Weight) -> PlatformFont? {
         let postScriptName: String
         switch self {
         case .atkinsonHyperlegible:
@@ -151,7 +154,7 @@ enum PrompterFont: String, CaseIterable, Identifiable {
         case .systemSans, .verdana, .newYorkSerif, .brandMono:
             return nil
         }
-        guard let base = UIFont(name: postScriptName, size: size) else { return nil }
+        guard let base = PlatformFont(name: postScriptName, size: size) else { return nil }
         return Self.oblique(base)
     }
 
@@ -162,12 +165,16 @@ enum PrompterFont: String, CaseIterable, Identifiable {
     /// descriptor already carries that size double-scales the glyphs (size²) —
     /// that was the bug where one italic letter filled the screen. ~12° forward
     /// slant (tan 12° ≈ 0.21).
-    static func oblique(_ base: UIFont, slant: CGFloat = 0.21) -> UIFont {
+    static func oblique(_ base: PlatformFont, slant: CGFloat = 0.21) -> PlatformFont {
         let shear = CGAffineTransform(a: 1, b: 0, c: slant, d: 1, tx: 0, ty: 0)
+        #if canImport(UIKit)
         let descriptor = base.fontDescriptor.withMatrix(shear)
         return UIFont(descriptor: descriptor, size: base.pointSize)
+        #else
+        var matrix = shear
+        return CTFontCreateCopyWithAttributes(base, base.pointSize, &matrix, nil) as NSFont
+        #endif
     }
-    #endif
 
     /// Build a `Font.custom` for a bundled face. If UIKit reports that
     /// the PostScript name hasn't been registered (e.g. the TTF didn't
@@ -180,11 +187,9 @@ enum PrompterFont: String, CaseIterable, Identifiable {
         weight: Font.Weight,
         design: Font.Design
     ) -> Font {
-        #if canImport(UIKit)
-        if UIFont(name: postScriptName, size: size) != nil {
+        if PlatformFont(name: postScriptName, size: size) != nil {
             return .custom(postScriptName, size: size)
         }
-        #endif
         return .system(size: size, weight: weight, design: design)
     }
 

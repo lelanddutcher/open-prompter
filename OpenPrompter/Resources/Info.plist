@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ATSApplicationFontsPath</key>
+	<string>.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -33,7 +35,7 @@
 		<string>_openprompter._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Open Prompter shows your camera in a small tile or behind the script while you read. Camera footage is never recorded unless you press record.</string>
+	<string>Open Prompter shows your camera in a small tile while you read. Nothing is recorded unless you press record.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>Open Prompter reads the markdown files in the folder you pick so they can appear as teleprompter scripts.</string>
 	<key>NSLocalNetworkUsageDescription</key>
