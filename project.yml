@@ -19,8 +19,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "3.5.2"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "3.5.3"
+    CURRENT_PROJECT_VERSION: "10"
     DEVELOPMENT_TEAM: PKUE74YS72
     CODE_SIGN_STYLE: Automatic
     ENABLE_PREVIEWS: YES
@@ -114,7 +114,7 @@ targets:
         NSBonjourServices:
           - _openprompter._tcp
         NSDocumentsFolderUsageDescription: "Open Prompter reads the markdown files in the folder you pick so they can appear as teleprompter scripts."
-        NSCameraUsageDescription: "Open Prompter shows your camera in a small tile or behind the script while you read. Camera footage is never recorded unless you press record."
+        NSCameraUsageDescription: "Open Prompter shows your camera in a small tile while you read. Nothing is recorded unless you press record."
         # Cross-feature mic copy — V2 Design 01 §"Microphone — cross-feature
         # coordination". Recording AND voice tracking will both use this
         # permission once Feature 5 lands; the prompt mentions both so the
@@ -139,6 +139,9 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         # Required by the Mac App Store; iOS ignores it.
         LSApplicationCategoryType: public.app-category.video
+        # macOS ignores UIAppFonts; without this the Mac app silently fell
+        # back to the system font for Atkinson and Lexend.
+        ATSApplicationFontsPath: "."
         UIAppFonts:
           - AtkinsonHyperlegible-Regular.ttf
           - AtkinsonHyperlegible-Bold.ttf
