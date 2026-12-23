@@ -1,19 +1,21 @@
 # open prompter
 
-**the pro, open-source teleprompter for creators.**
+**the pro, open-source teleprompter for creators.** free for iPhone, iPad and Mac. no subscription, no account, no watermark. it follows your voice (in English) and records you while you read.
 
-a teleprompter that supports markdown files and every "Pro" feature you need to record content (plus some extras). point it at a folder in iCloud Drive, an Obsidian vault, or anywhere the iOS Files app can reach. pick a file. hit play. read it back at your pace with voice tracking while the selfie camera records you. the take saves to Photos AND back to the same folder as the script — so when you switch to your mac, your edit is sitting next to the .md it came from. no subscription. no account. no cloud upload. no import step (and if you just have text, paste it).
+a teleprompter that supports markdown files and every "Pro" feature you need to record content (plus some extras). point it at a folder in iCloud Drive, an Obsidian vault, or anywhere the iOS Files app can reach. pick a file. hit play. read it back at your pace with voice tracking while the selfie camera records you. the take saves to Photos and, if you turn it on, next to the script too — so when you switch to your mac, your edit is sitting next to the .md it came from. no subscription. no account. no cloud upload. no import step (and if you just have text, paste it).
 
 <a href="https://apps.apple.com/us/app/open-prompter/id6763611915">
   <img src="https://tools.applemediaservices.com/api/badges/download-on-the-app-store/black/en-us?size=250x83" alt="Download on the App Store" height="60">
 </a>
 
+**on a Mac:** [download the signed app](https://github.com/lelanddutcher/open-prompter/releases/latest) (macOS 14 or newer)
+
 [![MIT License](https://img.shields.io/badge/license-MIT-3fee7a?style=flat-square)](./LICENSE)
-[![Platform](https://img.shields.io/badge/platform-iOS%2017%2B-0a0a0b?style=flat-square)](https://developer.apple.com/ios/)
+[![Platform](https://img.shields.io/badge/platform-iOS%2017%2B%20%7C%20macOS%2014%2B-0a0a0b?style=flat-square)](#requirements)
 [![App Store](https://img.shields.io/badge/app%20store-shipping-3fee7a?style=flat-square)](https://apps.apple.com/us/app/open-prompter/id6763611915)
 [![Website](https://img.shields.io/badge/site-openprompter.app-3fee7a?style=flat-square)](https://openprompter.app)
 [![Buy Me a Coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-ffdd00?style=flat-square&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/lelanddutcher)
-[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to)
+[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to/item/open-prompter)
 
 <p align="center">
   <img src="docs/readme-hero.svg" alt="Open Prompter — animated phone mockup with scrolling script, READ/FEATHER cursors, PiP camera, and audio meter" width="340">
@@ -25,13 +27,13 @@ a teleprompter that supports markdown files and every "Pro" feature you need to 
 
 every teleprompter app on the store wants a subscription to unlock mirror mode. most want your script uploaded to their cloud. a few want both. the rest hide the "Pro" features behind a paywall that scales with how serious you are about your craft.
 
-open prompter is the whole feature set, free, MIT-licensed forever. it reads the markdown file you already wrote, records you reading it on the phone you already own, and saves the take where the script came from. that's it.
+open prompter is the whole feature set, free, MIT-licensed forever. it reads the markdown file you already wrote, records you reading it on the phone you already own, and can save the take where the script came from. that's it.
 
 ---
 
 ## the reading experience
 
-- **voice tracking** — on-device speech recognition follows what you actually said, so the page advances when you do. nothing leaves the phone, ever. it primes the recognizer with a **script-biased vocabulary** built from your own words, so names and jargon match reliably; a draggable reading-band indicator (READ/FEATHER handles) lands the matched word exactly where you want; velocity-controlled scroll with momentum accelerates and decelerates with your pace; when you pause, the scroll finishes landing your last word on the READ line before settling, so you can scroll back to re-read without a fight; and a catch-up floor plus a chase-speed slider (settings → reading) control how briskly it recovers when you fall behind.
+- **voice tracking** — on-device speech recognition follows what you actually said, so the page advances when you do. what you say is never sent anywhere. it primes the recognizer with a **script-biased vocabulary** built from your own words, so names and jargon match reliably; a draggable reading-band indicator (READ/FEATHER handles) lands the matched word exactly where you want; velocity-controlled scroll with momentum accelerates and decelerates with your pace; when you pause, the scroll finishes landing your last word on the READ line before settling, so you can scroll back to re-read without a fight; and a catch-up floor plus a chase-speed slider (settings → reading) control how briskly it recovers when you fall behind.
 - **horizontal AND vertical mirror**, independently, for beam-splitter teleprompter rigs.
 - **six legibility-tuned fonts** built in: Atkinson Hyperlegible (default), Lexend, System Sans, Verdana, New York (Serif), and the brand monospace.
 - **adjustable scroll speed** (5–200 px/s) and font size (16–160 pt) so dense scripts AND eye-line reads both work.
@@ -58,7 +60,7 @@ open prompter is the whole feature set, free, MIT-licensed forever. it reads the
 
 tap the pencil in the top bar to open the file. changes save back through the system file coordinator — iCloud syncs them to your mac the same way it syncs any other file. no proprietary container, no "import to edit" round-trip.
 
-use on device inteligence to format your script.
+use on-device intelligence to format your script.
 
 ## on-device format
 
@@ -73,23 +75,24 @@ pair any Bluetooth keyboard, media remote, or presentation clicker and bind butt
 real markdown:
 
 - headings render as headings, bullets as bullets, numbered lists as numbered lists
-- front matter, callouts (`> [!ai-generated]`), footnotes, tables, visual-direction brackets (`[B-roll: ...]`), and stage directions (`(pause)`, all-caps action cues) stripped automatically
-- aggressive stripping is on by default; turn it off in settings if you want to see cues on screen
+- front matter, callouts (`> [!ai-generated]`), footnotes and tables stripped automatically
+- cues such as `[B-roll: ...]`, `(pause)` and all-caps action lines show in amber, and voice tracking skips them. prefer them hidden? set stage directions to hide in settings
 
 ## what you WON'T find here
 
-no account. no subscription. no analytics. no tracking. no third-party SDKs. no network calls of any kind. voice tracking and the camera both run entirely on-device. open prompter reads the files you pick from the built-in Files app, captures with the camera you already own, and that's it.
+no account. no subscription. no analytics. no tracking. no third-party SDKs. your script is never uploaded to us or anyone else. voice tracking and the camera both run entirely on-device. the one network feature is optional and off by default: control the prompter from another device you paired, over a direct local connection. it sends commands and status, including the script's title and headings, between those two devices. open prompter reads the files you pick from the built-in Files app, captures with the camera you already own, and that's it.
 
 ---
 
 ## install
 
-- **App Store** — [Open Prompter](https://apps.apple.com/us/app/open-prompter/id6763611915) (iPhone)
+- **App Store** — [Open Prompter](https://apps.apple.com/us/app/open-prompter/id6763611915) (iPhone and iPad)
+- **Mac** — [signed and notarized download](https://github.com/lelanddutcher/open-prompter/releases/latest). open the disk image and drag Open Prompter to Applications. it does not update itself, so check back here for new versions
 - **build from source** — instructions below
 
 ## requirements
 
-- iPhone on iOS 17 or newer
+- iPhone or iPad on iOS 17 or newer, or a Mac on macOS 14 or newer
 - For iCloud live-sync: the same Apple ID on Mac and phone
 - For Obsidian vaults: Obsidian Sync or any folder the iOS Files app can reach
 - For Open Gate recording: iPhone 17 family (older iPhones record at the maximum frame their sensor exposes)
