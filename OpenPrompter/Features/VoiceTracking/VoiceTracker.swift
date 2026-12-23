@@ -7,21 +7,9 @@
 //  `SFSpeechRecognizer` wrapper with a `suppressDeviceWork` seam
 //  matching `CameraStore`'s pattern.
 //
-//  Audio architecture: voice tracking SHARES the camera session's
-//  audio output. The `feedAudio(_:)` entry point is invoked from
-//  `RecordingSession`'s audio sample-buffer delegate (the camera's
-//  `AVCaptureAudioDataOutput`). No `AVAudioEngine`, no second mic
-//  tap. This means voice tracking only delivers audio while the
-//  camera session is running with audio attached — i.e., when the
-//  PiP camera is on. Documented design choice (V2 Design 03 §"Audio
-//  architecture: shared mic via CMSampleBuffer fork").
-//
-//  Threading: the public `@MainActor` API drives lifecycle (start /
-//  stop / loadScript / state). Audio buffers arrive on the camera
-//  audio queue (background) and reach the recognizer via the
-//  nonisolated `feedAudio(_:)` method. The recognition request is
-//  documented thread-safe by Apple, so we hold it as
-//  `nonisolated(unsafe)` and rely on Apple's contract.
+//  Audio architecture: the active `SpeechBackend` owns an
+//  `AVAudioEngine` mic tap, so voice tracking works with the camera off.
+//  The same tap feeds the on-screen meter (`VoiceLevelMeter`).
 //
 
 import AVFoundation
@@ -82,8 +70,8 @@ final class VoiceTracker {
     /// segments instead).
     private(set) var lastTranscription: String = ""
 
-    /// RMS amplitude of the most recent audio buffer fed to the
-    /// recognizer, in `[0.0, 1.0]`. Throttled to ~20 Hz updates so the
+    /// Loudness of the most recent audio buffer fed to the
+    /// recognizer, in `[0.0, 1.0]` (`VoiceLevelMeter`). Throttled to ~20 Hz updates so the
     /// view layer doesn't drown in MainActor hops. Drops to 0 on stop.
     /// Useful for an on-screen meter that confirms mic input is
     /// reaching the recognizer.
@@ -188,23 +176,12 @@ final class VoiceTracker {
     /// `SFSpeechURLRecognitionRequest` directly rather than through a
     /// `SpeechBackend`. The live-mic path uses `speechBackend` instead.
     private var recognizer: SFSpeechRecognizer?
-    /// Apple's `SFSpeechAudioBufferRecognitionRequest` is documented
-    /// thread-safe for `appendAudioSampleBuffer`. Held nonisolated so
-    /// the camera audio queue can call it without a main-actor hop.
-    /// Used ONLY by the legacy `feedAudio(_:)` camera-fork path (dormant
-    /// now that the live path is engine-driven) — remains nil on the
-    /// backend-driven live path.
-    private nonisolated(unsafe) var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
 
     /// DEBUG replay engine placeholder — the URL replay path feeds itself
     /// from the file, so no live mic engine is needed there. Retained for
     /// teardown symmetry.
     private var audioEngine: AVAudioEngine?
-
-    /// Throttle gate for audio-level publishing — only post one update
-    /// every ~50ms to avoid drowning the MainActor in hops at 50 buf/s.
-    private nonisolated(unsafe) var lastAudioLevelPostTime: TimeInterval = 0
 
     // MARK: - Init
 
@@ -492,6 +469,12 @@ final class VoiceTracker {
             onTranscription: { [weak self] formatted in
                 self?.lastTranscription = formatted
             },
+            onLevel: { [weak self] level in
+                // A buffer already on its way when tracking stopped must not
+                // light the meter again.
+                guard let self, self.isActive else { return }
+                self.audioLevel = level
+            },
             onFinal: { [weak self] in
                 self?.handleBackendFinal()
             },
@@ -684,11 +667,6 @@ final class VoiceTracker {
             }
         }
         self.recognitionTask = task
-        // No live request — the URL request feeds itself. Set the
-        // pointer to nil so feedAudio remains a no-op (samples come
-        // from the file, not the camera audio queue).
-        self.recognitionRequest = nil
-
         isActive = true
         return true
     }
@@ -718,9 +696,7 @@ final class VoiceTracker {
         // DEBUG replay path (SFSpeechURLRecognitionRequest): the request +
         // task live directly on VoiceTracker, not behind a backend. Tear
         // them down here.
-        recognitionRequest?.endAudio()
         recognitionTask?.cancel()
-        recognitionRequest = nil
         recognitionTask = nil
         recognizer = nil
         // 2.0.4: stop the audio-engine tap that voice tracking owns.
@@ -740,87 +716,6 @@ final class VoiceTracker {
         if !suppressDeviceWork {
             AudioSessionCoordinator.shared.release(.voiceTracking)
         }
-    }
-
-    // MARK: - Audio
-
-    /// Forward a sample buffer from `RecordingSession`'s audio sample-
-    /// buffer delegate (camera audio queue) to the recognizer. Safe to
-    /// call from any thread; no-op when not active or in test mode.
-    /// Also computes RMS amplitude and (throttled) publishes it as
-    /// `audioLevel` for the on-screen meter.
-    nonisolated func feedAudio(_ sampleBuffer: CMSampleBuffer) {
-        // Read the request pointer best-effort. start() / stop() always
-        // happen on @MainActor so the pointer is stable across a single
-        // delivery.
-        guard let request = recognitionRequest else { return }
-        request.appendAudioSampleBuffer(sampleBuffer)
-
-        // Audio level → throttled publish. ~20 Hz update rate is plenty
-        // for a visual meter and keeps MainActor hops light.
-        let now = CACurrentMediaTime()
-        if now - lastAudioLevelPostTime >= 0.05 {
-            lastAudioLevelPostTime = now
-            let level = Self.computeAudioLevel(sampleBuffer)
-            Task { @MainActor [weak self] in
-                self?.audioLevel = level
-            }
-        }
-    }
-
-    /// Compute RMS amplitude of a sample buffer, scaled to [0, 1].
-    /// Handles the two formats AVCaptureAudioDataOutput commonly emits
-    /// on iOS (16-bit signed PCM, 32-bit float). Returns 0 for unknown
-    /// formats — better silent than wrong.
-    nonisolated private static func computeAudioLevel(_ sampleBuffer: CMSampleBuffer) -> Float {
-        var blockBuffer: CMBlockBuffer?
-        var audioBufferList = AudioBufferList()
-        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-            sampleBuffer,
-            bufferListSizeNeededOut: nil,
-            bufferListOut: &audioBufferList,
-            bufferListSize: MemoryLayout<AudioBufferList>.size,
-            blockBufferAllocator: nil,
-            blockBufferMemoryAllocator: nil,
-            flags: 0,
-            blockBufferOut: &blockBuffer
-        )
-        guard status == noErr, let mData = audioBufferList.mBuffers.mData else { return 0 }
-        let byteCount = Int(audioBufferList.mBuffers.mDataByteSize)
-
-        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) else {
-            return 0
-        }
-        let flags = asbd.pointee.mFormatFlags
-        let bitsPerChannel = Int(asbd.pointee.mBitsPerChannel)
-        let isFloat = (flags & kAudioFormatFlagIsFloat) != 0
-
-        var sumSquares: Float = 0
-        var count = 0
-
-        if isFloat && bitsPerChannel == 32 {
-            count = byteCount / MemoryLayout<Float>.size
-            let ptr = mData.bindMemory(to: Float.self, capacity: count)
-            for i in 0..<count {
-                sumSquares += ptr[i] * ptr[i]
-            }
-        } else if !isFloat && bitsPerChannel == 16 {
-            count = byteCount / MemoryLayout<Int16>.size
-            let ptr = mData.bindMemory(to: Int16.self, capacity: count)
-            for i in 0..<count {
-                let s = Float(ptr[i]) / 32768.0
-                sumSquares += s * s
-            }
-        } else {
-            return 0
-        }
-
-        guard count > 0 else { return 0 }
-        let rms = sqrt(sumSquares / Float(count))
-        // Speech RMS sits well below 1.0 even on shouted input — scale
-        // up so the meter actually moves visibly. Cap at 1.0.
-        return min(1.0, rms * 5.0)
     }
 
     // MARK: - Recognition path

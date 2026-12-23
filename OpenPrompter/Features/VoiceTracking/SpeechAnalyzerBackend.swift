@@ -71,6 +71,7 @@ final class SpeechAnalyzerBackend: SpeechBackend {
         contextualStrings: [String],
         onWords: @escaping @MainActor ([String]) -> Void,
         onTranscription: @escaping @MainActor (String) -> Void,
+        onLevel: @escaping @MainActor (Float) -> Void,
         onFinal: @escaping @MainActor () -> Void,
         onUnavailable: @escaping @MainActor () -> Void,
         onError: @escaping @MainActor (String) -> Void
@@ -92,6 +93,7 @@ final class SpeechAnalyzerBackend: SpeechBackend {
                 contextualStrings: contextualStrings,
                 onWords: onWords,
                 onTranscription: onTranscription,
+                onLevel: onLevel,
                 onFinal: onFinal,
                 onUnavailable: onUnavailable,
                 onError: onError
@@ -107,6 +109,7 @@ final class SpeechAnalyzerBackend: SpeechBackend {
         contextualStrings: [String],
         onWords: @escaping @MainActor ([String]) -> Void,
         onTranscription: @escaping @MainActor (String) -> Void,
+        onLevel: @escaping @MainActor (Float) -> Void,
         onFinal: @escaping @MainActor () -> Void,
         onUnavailable: @escaping @MainActor () -> Void,
         onError: @escaping @MainActor (String) -> Void
@@ -195,7 +198,9 @@ final class SpeechAnalyzerBackend: SpeechBackend {
         }
 
         // Stand up the mic tap. If the engine won't start, fall back to SF.
-        guard startAudioEngineTap(analyzerFormat: analyzerFormat, into: continuation) else {
+        guard startAudioEngineTap(
+            analyzerFormat: analyzerFormat, into: continuation, meter: VoiceLevelMeter(onLevel: onLevel)
+        ) else {
             continuation.finish()
             teardownPartial()
             if !stopped { onUnavailable() }
@@ -260,7 +265,8 @@ final class SpeechAnalyzerBackend: SpeechBackend {
     /// be built.
     private func startAudioEngineTap(
         analyzerFormat: AVAudioFormat,
-        into continuation: AsyncStream<AnalyzerInput>.Continuation
+        into continuation: AsyncStream<AnalyzerInput>.Continuation,
+        meter: VoiceLevelMeter
     ) -> Bool {
         _ = AudioSessionCoordinator.shared.claim(.voiceTracking, configuration: .capture)
         let engine = AVAudioEngine()
@@ -289,6 +295,7 @@ final class SpeechAnalyzerBackend: SpeechBackend {
         }
 
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: micFormat) { buffer, _ in
+            meter.process(buffer)
             guard let converter else {
                 continuation.yield(AnalyzerInput(buffer: buffer))
                 return

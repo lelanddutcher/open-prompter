@@ -57,6 +57,8 @@ protocol SpeechBackend: AnyObject {
     /// - `onWords`: the cumulative best-transcription word list (same
     ///   semantics as today's `bestTranscription.segments` array).
     /// - `onTranscription`: the formatted cumulative transcription (debug HUD).
+    /// - `onLevel`: how loud the mic is, 0–1, from the same buffers the
+    ///   recognizer gets (`VoiceLevelMeter`).
     /// - `onFinal`: a natural end of the recognition task (the SF
     ///   `isFinal` analog) so VoiceTracker can re-arm.
     /// - `onUnavailable`: this backend can't run — retry with SF. Called at
@@ -73,6 +75,7 @@ protocol SpeechBackend: AnyObject {
         contextualStrings: [String],
         onWords: @escaping @MainActor ([String]) -> Void,
         onTranscription: @escaping @MainActor (String) -> Void,
+        onLevel: @escaping @MainActor (Float) -> Void,
         onFinal: @escaping @MainActor () -> Void,
         onUnavailable: @escaping @MainActor () -> Void,
         onError: @escaping @MainActor (String) -> Void
@@ -109,6 +112,7 @@ final class SFSpeechBackend: SpeechBackend {
         contextualStrings: [String],
         onWords: @escaping @MainActor ([String]) -> Void,
         onTranscription: @escaping @MainActor (String) -> Void,
+        onLevel: @escaping @MainActor (Float) -> Void,
         onFinal: @escaping @MainActor () -> Void,
         onUnavailable: @escaping @MainActor () -> Void,
         onError: @escaping @MainActor (String) -> Void
@@ -185,7 +189,7 @@ final class SFSpeechBackend: SpeechBackend {
         // Stand up our own AVAudioEngine input tap so voice tracking
         // captures the mic directly (2.0.4 architecture). Claim the shared
         // audio session through the coordinator first.
-        if !startAudioEngineTap(request: request) {
+        if !startAudioEngineTap(request: request, meter: VoiceLevelMeter(onLevel: onLevel)) {
             voiceLog.error("SF: audio engine tap refused to start")
             stop()
             return false
@@ -198,14 +202,15 @@ final class SFSpeechBackend: SpeechBackend {
     /// verbatim from VoiceTracker.startAudioEngineTap — same ordering
     /// (claim the session BEFORE reading the input format), same tap size.
     private func startAudioEngineTap(
-        request: SFSpeechAudioBufferRecognitionRequest
+        request: SFSpeechAudioBufferRecognitionRequest,
+        meter: VoiceLevelMeter
     ) -> Bool {
         // Claim the shared audio session through the coordinator (fix 1a)
         // instead of racing `setCategory` directly. Best-effort — the engine
         // may still start on the system route, and `engine.start()` throws
         // if not.
         #if DEBUG
-        if feedFileIfRequested(into: request) { return true }
+        if feedFileIfRequested(into: request, meter: meter) { return true }
         #endif
         _ = AudioSessionCoordinator.shared.claim(.voiceTracking, configuration: .capture)
         let engine = AVAudioEngine()
@@ -217,6 +222,7 @@ final class SFSpeechBackend: SpeechBackend {
         guard format.sampleRate > 0 else { return false }
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak request] buffer, _ in
             request?.append(buffer)
+            meter.process(buffer)
             #if DEBUG
             SFSpeechBackend.debugTapBuffers += 1
             if let ch = buffer.floatChannelData?[0] {
@@ -243,7 +249,7 @@ final class SFSpeechBackend: SpeechBackend {
     /// `-voiceFeedFile reading.aiff`: a recording in Documents stands in for
     /// the microphone, at real-time pace, so voice tracking can be checked
     /// end to end in a silent room.
-    private func feedFileIfRequested(into request: SFSpeechAudioBufferRecognitionRequest) -> Bool {
+    private func feedFileIfRequested(into request: SFSpeechAudioBufferRecognitionRequest, meter: VoiceLevelMeter) -> Bool {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-voiceFeedFile"), i + 1 < args.count else { return false }
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(args[i + 1])
@@ -254,6 +260,7 @@ final class SFSpeechBackend: SpeechBackend {
             while let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames),
                   (try? file.read(into: buffer, frameCount: frames)) != nil, buffer.frameLength > 0 {
                 request.append(buffer)
+                meter.process(buffer)
                 SFSpeechBackend.debugTapBuffers += 1
                 try? await Task.sleep(for: .milliseconds(100))
             }

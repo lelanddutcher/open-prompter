@@ -295,17 +295,6 @@ final class RecordingSession {
     /// `suppressDeviceWork` pattern.
     private let suppressDeviceWork: Bool
 
-    /// Optional callback invoked from the camera audio queue with every
-    /// `AVCaptureAudioDataOutput` sample buffer — REGARDLESS of recording
-    /// state. Wired by `AppState` to forward to `VoiceTracker.feedAudio`
-    /// so voice tracking works whenever the camera session is running
-    /// with audio attached, even without a recording in progress. Held
-    /// `nonisolated(unsafe)` because the audio delegate runs on the
-    /// recording queue and the closure body is responsible for its own
-    /// thread safety (Apple documents `appendAudioSampleBuffer` as
-    /// thread-safe, which is the canonical sink).
-    nonisolated(unsafe) var audioFork: ((CMSampleBuffer) -> Void)?
-
     /// Persistent sample-buffer router for the AUDIO output. Distinct
     /// from the per-take router that handles video. Once installed by
     /// `ensureAudioCaptureRunning()` it stays installed for the rest
@@ -505,10 +494,9 @@ final class RecordingSession {
     ///
     /// The persistent audio router lives for the rest of the session
     /// — there's no symmetric "stop" because the buffer-handling code
-    /// is gated on consumer presence (`writer != nil` for recording,
-    /// `audioFork != nil` AND `voiceTracker.isActive` for voice
-    /// tracking). When neither consumer wants buffers, the router
-    /// just discards them with an early return.
+    /// is gated on `writer != nil`. When no take is running, the router
+    /// just discards the buffers with an early return. Voice tracking has
+    /// its own mic tap (`SpeechBackend`).
     func ensureAudioCaptureRunning(role: AudioSessionRole = .voiceTracking) async {
         guard !suppressDeviceWork else { return }
         guard let cameraSessionQueue = cameraSessionQueue,
@@ -2150,12 +2138,6 @@ fileprivate final class SampleBufferRouter:
         from connection: AVCaptureConnection
     ) {
         guard let session else { return }
-        // Voice-tracking fork — independent of recording state. Runs
-        // BEFORE the writer path so audio reaches the recognizer even
-        // when no recording is in progress.
-        if output is AVCaptureAudioDataOutput {
-            session.audioFork?(sampleBuffer)
-        }
         // The session's `appendSampleBuffer` is `nonisolated` — we can call
         // it directly from this background queue without hopping actors.
         session.appendSampleBuffer(sampleBuffer, from: output)
