@@ -228,4 +228,33 @@ final class DeviceRemoteLoopbackTests: XCTestCase {
         XCTAssertEqual(received, [])
         raw.close()
     }
+
+    func testAtMostFourConnections() async throws {
+        let (host, peer) = try await startHost(code: "666666")
+        defer { host.stop() }
+        var ready = 0
+        var guests: [DeviceRemoteConnection] = []
+        defer { guests.forEach { $0.close() } }
+        for number in 1...4 {
+            let guest = DeviceRemoteConnection(NWConnection(to: peer.endpoint, using: .deviceRemote(code: "666666")))
+            guests.append(guest)
+            guest.start { event in if case .ready = event { ready += 1 } }
+            let isReady = await waitUntil { ready == number }
+            XCTAssertTrue(isReady, "connection \(number)")
+            guest.send(.hello(version: DeviceRemote.protocolVersion, name: "Guest \(number)"))
+        }
+        let allIn = await waitUntil { host.controllers.count == 4 }
+        XCTAssertTrue(allIn, "\(host.controllers)")
+
+        let fifth = DeviceRemoteConnection(NWConnection(to: peer.endpoint, using: .deviceRemote(code: "666666")))
+        defer { fifth.close() }
+        var fifthReady = false, fifthClosed = false
+        fifth.start { event in
+            if case .ready = event { fifthReady = true }
+            if case .closed = event { fifthClosed = true }
+        }
+        _ = await waitUntil(3) { fifthReady || fifthClosed }
+        XCTAssertFalse(fifthReady, "a fifth connection must not be accepted")
+        XCTAssertEqual(host.controllers.count, 4, "the first four stay connected")
+    }
 }
