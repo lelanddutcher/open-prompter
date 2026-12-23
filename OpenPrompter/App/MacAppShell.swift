@@ -127,7 +127,9 @@ enum ScriptDocument {
     static var contentTypes: [UTType] {
         extensions.compactMap { UTType(filenameExtension: $0) } + [.plainText]
     }
-    static func isScript(_ url: URL) -> Bool { extensions.contains(url.pathExtension.lowercased()) }
+    static func isScript(_ url: URL) -> Bool {
+        url.isFileURL && extensions.contains(url.pathExtension.lowercased())
+    }
 }
 
 /// Root-level Mac behaviour: File → New Script, and dropping a script file

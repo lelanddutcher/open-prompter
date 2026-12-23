@@ -11,12 +11,14 @@ import Foundation
 
 enum FileCoordinatorReader {
     enum Error: Swift.Error, LocalizedError {
+        case notAFile
         case readFailed(Swift.Error)
         case writeFailed(Swift.Error)
         case decodeFailed
 
         var errorDescription: String? {
             switch self {
+            case .notAFile: return "Scripts open from files on this device or its cloud folders, not from web addresses."
             case .readFailed(let e): return "Could not read file: \(e.localizedDescription)"
             case .writeFailed(let e): return "Could not write file: \(e.localizedDescription)"
             case .decodeFailed: return "Could not decode file as UTF-8 text."
@@ -25,9 +27,11 @@ enum FileCoordinatorReader {
     }
 
     /// Coordinated read of a file as UTF-8 text.
+    /// Files only: `Data(contentsOf:)` would also load a web address.
     /// Throws `Error.readFailed` on NSFileCoordinator errors.
     /// Throws `Error.decodeFailed` if the bytes don't round-trip through UTF-8.
     static func read(_ url: URL) throws -> String {
+        guard url.isFileURL else { throw Error.notAFile }
         var readError: NSError?
         var text: String?
         var innerError: Swift.Error?
