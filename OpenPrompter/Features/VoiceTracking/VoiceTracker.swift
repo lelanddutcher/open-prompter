@@ -685,6 +685,7 @@ final class VoiceTracker {
     }
 
     private func tearDownRecognition() {
+        audioLevel = 0
         // Live path: stop whichever backend is running. The backend owns its
         // recognizer / request / task / mic engine AND releases the audio-
         // session claim (fix 1a) in its own `stop()`.

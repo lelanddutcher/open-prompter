@@ -18,8 +18,10 @@ final class VoiceLevelMeterTests: XCTestCase {
         let audio = try XCTUnwrap(AVAudioFormat(commonFormat: format, sampleRate: 48_000, channels: 1, interleaved: false))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio, frameCapacity: 4_800))
         buffer.frameLength = 4_800
+        let peak = Float(2).squareRoot()
         for i in 0..<4_800 {
-            let s = rms * 2.squareRoot() * sin(2 * .pi * 200 * Float(i) / 48_000)
+            let phase = Float(i) * (2 * Float.pi * 200 / 48_000)
+            let s: Float = rms * peak * sin(phase)
             buffer.floatChannelData?[0][i] = s
             buffer.int16ChannelData?[0][i] = Int16(s * 32_767)
         }
