@@ -58,7 +58,6 @@ struct CameraStyleChip: View {
             .glassSurface(in: Capsule())
             .contentShape(Capsule())
         }
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("camera style")
         .accessibilityValue(Text(store.style.settingsDisplayName))
         .accessibilityAddTraits(.isButton)

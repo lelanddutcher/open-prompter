@@ -49,7 +49,6 @@ struct RecordingChip: View {
             .overlay(Capsule().stroke(borderColor, lineWidth: 1))
             .contentShape(Capsule())
         }
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(Text(accessibilityValue))
         .accessibilityAddTraits(.isButton)

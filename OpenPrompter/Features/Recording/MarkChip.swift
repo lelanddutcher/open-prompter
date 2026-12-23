@@ -48,7 +48,6 @@ struct MarkChip: View {
             .overlay(Capsule().stroke(isEnabled ? Self.markBlue.opacity(0.6) : Theme.border, lineWidth: 1))
             .contentShape(Capsule())
         }
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Drop marker")
         .accessibilityHint("Marks the current moment in the recording")
         .accessibilityAddTraits(.isButton)
