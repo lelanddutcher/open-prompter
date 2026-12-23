@@ -873,12 +873,15 @@ struct TeleprompterView: View {
         .onDisappear {
             // Let the screen sleep again once we leave the prompter. Paired
             // with the enable in `.onAppear` — see the note there.
-            DisplaySleep.setPrevented(false)
             mediaSource?.stop()
             gcKeyboardSource?.stop()
             gcMouseSource?.stop()
             volumeSource?.stop()
             prompterFocused = false
+            // Another script took this one's place and is already using the
+            // camera; `AppState.open` ended the take and the voice tracking.
+            if appState.isPrompterReplaced(vm.file) { return }
+            DisplaySleep.setPrevented(false)
             Task { await appState.cameraStore.suspend() }
             // Tear down a live recording on disappear so the file gets
             // saved if the user navigates away mid-take.

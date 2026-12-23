@@ -148,6 +148,18 @@ final class AppState {
     // MARK: - Navigation actions
 
     func open(_ file: ScriptFile) {
+        guard isPrompterReplaced(file) else { return show(file) }
+        // Another script is open (Mac: a dropped file, File > Open or New).
+        // Finish its take and its voice tracking first. The camera keeps
+        // running for the next one.
+        Task {
+            voiceTracker.stop()
+            await recordingSession.teardown()
+            show(file)
+        }
+    }
+
+    private func show(_ file: ScriptFile) {
         route = .prompter(file)
         Prefs.lastFileURL = file.url.absoluteString
     }
@@ -166,6 +178,12 @@ final class AppState {
         open(ScriptFile.newlyCreated(at: url))
     }
     #endif
+
+    /// True while a prompter other than `file`'s is the current screen.
+    func isPrompterReplaced(_ file: ScriptFile) -> Bool {
+        if case .prompter(let current) = route { return current.id != file.id }
+        return false
+    }
 
     func closeScript() {
         route = .library

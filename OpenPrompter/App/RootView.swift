@@ -24,6 +24,7 @@ struct RootView: View {
                 LibraryView()
             case .prompter(let file):
                 TeleprompterView(file: file)
+                    .id(file.id)   // another script is another prompter
             }
         }
         .animation(.easeInOut(duration: 0.2), value: routeKey)
