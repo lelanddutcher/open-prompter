@@ -11,7 +11,32 @@ on:
 # Xcode or a named simulator broke every run from August to November 2026,
 # so both are now resolved at run time.
 
+permissions:
+  contents: read
+
 jobs:
+  guards:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Network use and packages
+        run: scripts/check-network-use.sh
+
+      # A fixed version, checked against its published SHA-256.
+      - name: Scan the history for secrets
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks git --redact --no-banner "$GITHUB_WORKSPACE"
+
   ios:
     runs-on: macos-26
     steps:
@@ -50,6 +75,10 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             -skipPackagePluginValidation
+
+      # The build resolved the packages, so their full list exists now.
+      - name: Check the resolved packages
+        run: scripts/check-network-use.sh --require-resolved
 
       # Runs every test target in the OpenPrompter scheme: unit tests,
       # snapshot tests (OpenPrompterTests/Snapshot), and the UI smoke tests
