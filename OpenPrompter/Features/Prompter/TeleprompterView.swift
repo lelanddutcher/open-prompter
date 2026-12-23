@@ -780,14 +780,6 @@ struct TeleprompterView: View {
                 // sources are focus-independent, but the fallback path
                 // needs focus back to be useful.
                 if remoteEnabled { prompterFocused = true }
-                // Feature 8: ask for an App Store review on a fresh
-                // foreground if the user has crossed the engagement
-                // threshold. The controller's predicate is the gate; this
-                // call is a no-op when thresholds aren't met or we've
-                // already prompted in this app version.
-                ReviewPromptController.requestReviewIfAppropriate(
-                    counter: appState.reviewPromptCounter
-                )
             case .background, .inactive:
                 #if os(macOS)
                 // On a Mac `.inactive` only means another window has focus,

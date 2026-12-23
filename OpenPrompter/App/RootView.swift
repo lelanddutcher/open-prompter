@@ -30,6 +30,7 @@ struct RootView: View {
         #if os(macOS)
         .modifier(MacRootBehavior(appState: state))
         #endif
+        .modifier(ReviewMoment(state: state))
         // `userFacingError` was set by voice, folder and remote failures but
         // never displayed, so those failures were silent: voice tracking
         // "started then stopped" with its reason (e.g. no on-device speech

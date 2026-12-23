@@ -171,6 +171,41 @@ final class ReviewPromptTests: XCTestCase {
         )
     }
 
+    // MARK: - The moment
+
+    /// The request belongs on the script list, after the work is done.
+    func testMomentIsTheScriptListAndNeverATake() {
+        let calm = ReviewMoment.Situation(
+            showsScriptList: true, isActive: true, isRecorderIdle: true, lastTakeFailed: false
+        )
+        XCTAssertTrue(calm.isGoodMoment)
+
+        var s = calm
+        s.showsScriptList = false
+        XCTAssertFalse(s.isGoodMoment, "Never over an open script.")
+        s = calm
+        s.isRecorderIdle = false
+        XCTAssertFalse(s.isGoodMoment, "Never while a take is recording or saving.")
+        s = calm
+        s.lastTakeFailed = true
+        XCTAssertFalse(s.isGoodMoment, "Not right after a take that failed to save.")
+        s = calm
+        s.isActive = false
+        XCTAssertFalse(s.isGoodMoment)
+    }
+
+    /// Leaving the prompter mid-take saves the file while the list is
+    /// already showing, so the saved take must restart the wait.
+    func testATakeSavedAfterLeavingRestartsTheWait() {
+        var before = ReviewMoment.Situation(
+            showsScriptList: true, isActive: true, isRecorderIdle: true, lastTakeFailed: false
+        )
+        let after = { () -> ReviewMoment.Situation in var a = before; a.takesSaved = 1; return a }()
+        XCTAssertNotEqual(before, after)
+        before.takesSaved = 1
+        XCTAssertEqual(before, after)
+    }
+
     // MARK: - Counter persistence
 
     func testCountersRoundTripThroughPrefs() {

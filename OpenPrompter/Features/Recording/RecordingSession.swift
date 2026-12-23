@@ -1784,9 +1784,8 @@ final class RecordingSession {
             // counts successful saves — a failure represents friction,
             // not a "would you tell others" moment. The callback hook is
             // injected at init time by AppState so RecordingSession stays
-            // ignorant of the counter type. The actual prompt call lives
-            // at scenePhase = .active so it fires on a fresh foreground
-            // rather than mid-flow.
+            // ignorant of the counter type. The request itself waits for the
+            // script list (`ReviewMoment`), so it never lands on a take.
             onRecordingSaved?()
         }
         writerStateLock.withLock { state in
