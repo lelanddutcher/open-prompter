@@ -605,6 +605,14 @@ struct PipTile: View {
 /// tile's crop matches the file's.
 struct FakeCameraPreview: View {
     var body: some View {
+        #if os(macOS)
+        if FakeCamera.movieURL != nil { FakeCameraMovieView().accessibilityHidden(true) } else { pattern }
+        #else
+        pattern
+        #endif
+    }
+
+    private var pattern: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) { Color.red; Color.green }
             HStack(spacing: 0) { Color.blue; Color.yellow }
@@ -612,4 +620,31 @@ struct FakeCameraPreview: View {
         .accessibilityHidden(true)
     }
 }
+
+#if os(macOS)
+/// The `-fakeCameraFile` movie in the tile, filling it like the real preview.
+private struct FakeCameraMovieView: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let layer = CALayer()
+        layer.contentsGravity = .resizeAspectFill
+        layer.masksToBounds = true
+        view.layer = layer
+        view.wantsLayer = true
+        FakeCamera.shared.onFrame = { pixels in
+            let frame = CVPixelBufferGetIOSurface(pixels)?.takeUnretainedValue()
+            DispatchQueue.main.async {
+                _ = pixels // keeps the surface alive until it is shown
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.contents = frame
+                CATransaction.commit()
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+#endif
 #endif

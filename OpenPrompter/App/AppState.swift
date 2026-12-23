@@ -132,6 +132,17 @@ final class AppState {
             openDemoScript()
         }
         LongScriptProbe.openIfRequested(appState: self)
+        #if os(macOS)
+        // `-openScriptFile cold-open.md -openScriptAfter 6`: what a file dropped
+        // on the window does, without a drag. The file is in Documents.
+        let defaults = UserDefaults.standard
+        if let name = defaults.string(forKey: "openScriptFile") {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(defaults.double(forKey: "openScriptAfter")))
+                self?.openDocument(URL.documentsDirectory.appending(path: name))
+            }
+        }
+        #endif
         #endif
     }
 

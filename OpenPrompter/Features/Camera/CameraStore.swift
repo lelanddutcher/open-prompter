@@ -758,6 +758,7 @@ final class CameraStore {
     /// running session keeps delivering frames uninterrupted.
     private func performStart() async {
         #if DEBUG
+        if let movie = FakeCamera.movieURL, await startFakeMovie(movie) { return }
         if FakeCamera.isEnabled { startFakeCamera(); return }
         #endif
         if suppressDeviceWork {
@@ -1579,6 +1580,20 @@ final class CameraStore {
 
     @ObservationIgnored private var fakeHoldTask: Task<Void, Never>?
     @ObservationIgnored private var fakeDelta: CGFloat?
+
+    /// Mac, `-fakeCameraFile`: the movie's frames are upright already, at the
+    /// movie's own size.
+    private func startFakeMovie(_ url: URL) async -> Bool {
+        guard let size = await FakeCamera.shared.startMovie(url, fps: Self.effectiveFramerate().fps) else { return false }
+        if _videoDataOutput == nil { _videoDataOutput = AVCaptureVideoDataOutput() }
+        if _audioDataOutput == nil { _audioDataOutput = AVCaptureAudioDataOutput() }
+        Self.captureDynamicAspectRaw = nil
+        _requestedDynamicAspectRaw = nil
+        captureBufferSize = size
+        isSessionRunning = true
+        sessionConfigurationVersion &+= 1
+        return true
+    }
 
     /// `-fakeCamera`: run the real capture choice on iPhone 17 Pro Max's
     /// format list and feed synthetic frames. Re-chooses when the hold

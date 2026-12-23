@@ -30,6 +30,10 @@
 //  rotation coordinator reports it on that phone: landscapeRight +90°,
 //  landscapeLeft -90°.
 //
+//  Mac only: `-fakeCamera -fakeCameraFile clip.mov` plays a movie from the
+//  app's Documents folder instead of the pattern, on a loop, upright and at
+//  the movie's own size. For filming the app without a person in the room.
+//
 
 #if DEBUG
 import AVFoundation
@@ -95,6 +99,13 @@ final class FakeCamera: @unchecked Sendable {
     private var buffer: CVPixelBuffer?
     private var format: CMVideoFormatDescription?
     private var fps: Int32 = 30
+    private var movie: FakeCameraMovie?
+    /// The frame the tile shows. Called on the camera queue.
+    var onFrame: ((CVPixelBuffer) -> Void)? {
+        get { lock.withLock { _onFrame } }
+        set { lock.withLock { _onFrame = newValue } }
+    }
+    private var _onFrame: ((CVPixelBuffer) -> Void)?
     private var _sink: ((CMSampleBuffer) -> Void)?
 
     /// Set by `RecordingSession` for the length of a take.
@@ -115,6 +126,10 @@ final class FakeCamera: @unchecked Sendable {
             format = desc
             self.fps = Int32(fps)
         }
+        startTimer(fps: fps)
+    }
+
+    private func startTimer(fps: Int) {
         guard timer == nil else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now(), repeating: .milliseconds(1000 / max(fps, 1)))
@@ -128,7 +143,37 @@ final class FakeCamera: @unchecked Sendable {
         timer = nil
     }
 
+    /// `-fakeCameraFile`, when it names a movie in Documents.
+    nonisolated static let movieURL: URL? = {
+        #if os(macOS)
+        let args = ProcessInfo.processInfo.arguments
+        guard isEnabled, let i = args.firstIndex(of: "-fakeCameraFile"), i + 1 < args.count else { return nil }
+        let url = URL.documentsDirectory.appending(path: args[i + 1])
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        #else
+        return nil
+        #endif
+    }()
+
+    /// Play the movie as the camera. Returns its frame size, nil if it cannot be read.
+    func startMovie(_ url: URL, fps: Int) async -> CGSize? {
+        guard let movie = await FakeCameraMovie(url: url) else { return nil }
+        lock.withLock {
+            self.movie = movie
+            self.fps = Int32(fps)
+        }
+        startTimer(fps: fps)
+        return movie.size
+    }
+
     private func emit() {
+        if let movie = lock.withLock({ movie }) {
+            guard let next = movie.nextFrame() else { return }
+            var desc: CMVideoFormatDescription?
+            CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: next, formatDescriptionOut: &desc)
+            lock.withLock { buffer = next; format = desc }
+            onFrame?(next)
+        }
         let (pixels, desc, rate, sink) = lock.withLock { (buffer, format, fps, _sink) }
         guard let pixels, let desc, let sink else { return }
         var timing = CMSampleTimingInfo(
@@ -192,6 +237,49 @@ final class FakeCamera: @unchecked Sendable {
             }
         }
         return pixels
+    }
+}
+
+/// Frames of a movie, one per call, from the start again at the end.
+/// Used from the camera queue only.
+private final class FakeCameraMovie: @unchecked Sendable {
+    let size: CGSize
+    private let asset: AVURLAsset
+    private let track: AVAssetTrack
+    private var reader: AVAssetReader?
+    private var output: AVAssetReaderTrackOutput?
+
+    init?(url: URL) async {
+        asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let size = try? await track.load(.naturalSize) else { return nil }
+        self.track = track
+        self.size = size
+    }
+
+    func nextFrame() -> CVPixelBuffer? {
+        for _ in 0..<2 {
+            if let sample = output?.copyNextSampleBuffer(), let pixels = CMSampleBufferGetImageBuffer(sample) {
+                return pixels
+            }
+            rewind()
+        }
+        return nil
+    }
+
+    private func rewind() {
+        output = nil
+        guard let reader = try? AVAssetReader(asset: asset) else { return }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
+        ])
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return }
+        reader.add(output)
+        guard reader.startReading() else { return }
+        self.reader = reader
+        self.output = output
     }
 }
 #endif
