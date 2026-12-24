@@ -11,7 +11,32 @@ on:
 # Xcode or a named simulator broke every run from August to November 2026,
 # so both are now resolved at run time.
 
+permissions:
+  contents: read
+
 jobs:
+  guards:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Network use and packages
+        run: scripts/check-network-use.sh
+
+      # A fixed version, checked against its published SHA-256.
+      - name: Scan the history for secrets
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks git --redact --no-banner "$GITHUB_WORKSPACE"
+
   ios:
     runs-on: macos-26
     steps:
@@ -51,12 +76,22 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             -skipPackagePluginValidation
 
+      # The build resolved the packages, so their full list exists now.
+      - name: Check the resolved packages
+        run: scripts/check-network-use.sh --require-resolved
+
       # Runs every test target in the OpenPrompter scheme: unit tests,
       # snapshot tests (OpenPrompterTests/Snapshot), and the UI smoke tests
       # (OpenPrompterUITests). Each attempt writes its own result bundle,
       # because xcodebuild refuses to overwrite one.
+      # A new attempt repeats only the tests that failed, on a rebooted
+      # simulator without the app: scripts, settings and the camera answer
+      # of the attempt before make good code fail. After a hang or a crash,
+      # or when the two lists of failures differ, the same tests run again.
       - name: Test
         run: |
+          set -o pipefail
+          only=()
           for attempt in 1 2 3; do
             if xcodebuild test-without-building \
                 -project OpenPrompter.xcodeproj \
@@ -64,10 +99,19 @@ jobs:
                 -destination "id=${{ steps.sim.outputs.udid }}" \
                 -derivedDataPath build \
                 -resultBundlePath "build/results-$attempt.xcresult" \
-                -enableCodeCoverage YES; then
+                -enableCodeCoverage YES "${only[@]}" 2>&1 | tee "build/test-$attempt.log"; then
               exit 0
             fi
-            echo "Test run failed (attempt $attempt); rebooting the simulator."
+            log="build/test-$attempt.log"
+            failed="$(sed -nE "s/^Test Case '-\[([A-Za-z0-9_]+)\.([A-Za-z0-9_]+) ([A-Za-z0-9_]+)\]' failed.*/-only-testing:\1\/\2\/\3/p" "$log" | sort -u)"
+            listed="$(sed -nE 's/^[[:space:]]+([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\(\)$/\1\/\2/p' "$log" | sort -u)"
+            if [ -n "$failed" ] && [ "$(cut -d/ -f2- <<< "$failed" | sort -u)" = "$listed" ] &&
+                ! grep -qE "hung before establishing connection|Restarting after unexpected exit" "$log"; then
+              only=($failed)
+            fi
+            echo "Test run failed (attempt $attempt). Next: ${only[*]:-everything}"
+            xcrun simctl uninstall "${{ steps.sim.outputs.udid }}" app.openprompter.ios || true
+            xcrun simctl privacy "${{ steps.sim.outputs.udid }}" reset all || true
             xcrun simctl shutdown "${{ steps.sim.outputs.udid }}" || true
             xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
           done
