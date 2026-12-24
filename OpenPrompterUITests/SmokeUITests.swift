@@ -234,11 +234,12 @@ final class SmokeUITests: XCTestCase {
 
     // MARK: - Recording combinations
 
-    /// The gated picker row is a labelled row; its menu is the inner button.
+    /// The gated picker row is a labelled row with its menu at the end.
+    /// Touch the value like a finger does: on iOS 26 the button inside the
+    /// row is listed but reported as not hittable.
     private func openMenu(_ row: XCUIElement) {
         XCTAssertTrue(row.waitForExistence(timeout: timeout))
-        let inner = row.buttons.firstMatch
-        (inner.exists ? inner : row).tap()
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
     }
 
     private func openRecordingSettings(_ app: XCUIApplication) {
