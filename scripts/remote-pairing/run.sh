@@ -24,6 +24,7 @@ cd "$(dirname "$0")/../.." || exit 3
 HERE=scripts/remote-pairing
 WORK="${OP_PAIR_DIR:-$HOME/Library/Developer/Xcode/DerivedData/op-remote-pairing}"
 BUNDLE=app.openprompter.macqa
+TEST_NAME="Open Prompter TEST"   # what macOS calls the test copy
 MAC_NAME="Demo Mac"
 SWITCH="allow control from my other devices"
 SHIPPED=OpenPrompter/OpenPrompter-macOS.entitlements
@@ -86,6 +87,10 @@ build() {
   xcrun swiftc -O "$HERE/mac.swift" -o "$TOOL" > "$LOGS/tool.log" 2>&1 || return 1
   nice xcodebuild build -project OpenPrompter.xcodeproj -scheme OpenPrompter -destination "platform=macOS,arch=$(uname -m)" \
     -derivedDataPath "$WORK/mac" ONLY_ACTIVE_ARCH=YES PRODUCT_BUNDLE_IDENTIFIER=$BUNDLE CODE_SIGNING_ALLOWED=NO > "$LOGS/mac.log" 2>&1 || return 1
+  # Its own name, so that nobody takes it for the real app in System Settings. Only this build, never the project.
+  local key; for key in CFBundleName CFBundleDisplayName; do
+    plutil -replace $key -string "$TEST_NAME" "$WORK/mac/Build/Products/Debug/OpenPrompter.app/Contents/Info.plist" || return 1
+  done
   nice xcodebuild build-for-testing -project OpenPrompter.xcodeproj -scheme OpenPrompter -destination "generic/platform=iOS Simulator" \
     -derivedDataPath "$WORK/ios" "ARCHS=$(uname -m)" > "$LOGS/ios.log" 2>&1
 }
@@ -156,7 +161,7 @@ flip; until_mac 10 says_has "Waiting for a device"
 [ $VARIANT = shipped ] && sleep 5   # the app needs 4 s to notice that it is not announced
 N=$(listeners); CODE=$(mac code)
 picture 2-on
-says_has "can't find this Mac" && not_tested "macOS does not let the test app use the local network. Once, by a person: System Settings > Privacy & Security > Local Network, turn on the \"Open Prompter\" that is off"
+says_has "can't find this Mac" && not_tested "macOS does not let the test app use the local network. Once, by a person: System Settings > Privacy & Security > Local Network, turn on \"$TEST_NAME\""
 says_has "Waiting for a device"
 judge "switch on: the Mac listens, once" "$(says), $N listeners" test "$? $N" = "0 1" || [ $VARIANT != shipped ] || finish
 tell codes "$(printf '%06d' $(((10#$CODE + 1) % 1000000))) $CODE"
