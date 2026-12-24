@@ -74,12 +74,20 @@ struct DeviceRemoteSettingsView: View {
     }
 
     private var hostStateText: String {
-        switch host.state {
+        Self.hostStateText(host.state, connected: !host.controllers.isEmpty, hidden: host.isHidden)
+    }
+
+    static func hostStateText(_ state: DeviceRemoteHost.State, connected: Bool, hidden: Bool) -> String {
+        switch state {
         case .off, .starting: return "Starting…"
-        case .advertising:
-            return host.controllers.isEmpty
-                ? "Waiting for a device. Keep Open Prompter open on this device."
-                : "Connected."
+        case .advertising where connected: return "Connected."
+        case .advertising where hidden:
+            #if os(macOS)
+            return "Other devices can't find this Mac. Allow Open Prompter in System Settings → Privacy & Security → Local Network."
+            #else
+            return "Other devices can't find this device. Allow Open Prompter in Settings → Privacy & Security → Local Network."
+            #endif
+        case .advertising: return "Waiting for a device. Keep Open Prompter open on this device."
         case .failed(let message): return "Not available: \(message)"
         }
     }

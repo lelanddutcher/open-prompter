@@ -105,9 +105,7 @@ final class DeviceRemoteController {
         disconnect()
         pendingPeer = peer
         state = .connecting(peer.name)
-        let connection = DeviceRemoteConnection(
-            NWConnection(to: peer.endpoint, using: .deviceRemote(code: code))
-        )
+        let connection = DeviceRemoteConnection(to: peer.endpoint, code: code)
         self.connection = connection
         connection.start { [weak self, weak connection] event in
             guard let self, let connection, connection === self.connection else { return }

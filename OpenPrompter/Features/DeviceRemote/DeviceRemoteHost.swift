@@ -34,6 +34,12 @@ final class DeviceRemoteHost {
     private(set) var code: String
     /// The port the listener got. Read by tests that connect over loopback.
     private(set) var port: NWEndpoint.Port?
+    /// The system took the listener but not its Bonjour name, so no other
+    /// device can find this one. The usual cause is that local network
+    /// access was refused, or its prompt is not answered yet.
+    private(set) var isHidden = false
+    /// The Bonjour name other devices see. Read by tests.
+    private(set) var announcedEndpoint: NWEndpoint?
 
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var connections: [ObjectIdentifier: Peer] = [:]
@@ -41,6 +47,9 @@ final class DeviceRemoteHost {
     @ObservationIgnored private var bus: RemoteEventBus?
     @ObservationIgnored private var jumpToSection: ((Int) -> Void)?
     @ObservationIgnored private var advertises = true
+    @ObservationIgnored private var hiddenCheck: Task<Void, Never>?
+    /// Registering the name takes well under a second when it is allowed.
+    private static let announceTimeout: Duration = .seconds(4)
     @ObservationIgnored private let codeAccount: String?
 
     private final class Peer {
@@ -80,6 +89,18 @@ final class DeviceRemoteHost {
                     name: DeviceRemoteIdentity.localName,
                     type: DeviceRemote.serviceType
                 )
+                listener.serviceRegistrationUpdateHandler = { [weak self, weak listener] change in
+                    MainActor.assumeIsolated {
+                        guard let self, let listener, listener === self.listener else { return }
+                        self.announcementChanged(change)
+                    }
+                }
+                // Network.framework reports a refusal nowhere: the listener
+                // is ready and the registration simply never arrives.
+                hiddenCheck = Task { [weak self] in
+                    try? await Task.sleep(for: Self.announceTimeout)
+                    if !Task.isCancelled { self?.isHidden = true }
+                }
             }
             listener.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated { self?.listenerChanged(state) }
@@ -97,6 +118,9 @@ final class DeviceRemoteHost {
     func stop() {
         listener?.cancel()
         listener = nil
+        hiddenCheck?.cancel()
+        isHidden = false
+        announcedEndpoint = nil
         port = nil
         connections.values.forEach { $0.connection.close() }
         connections.removeAll()
@@ -140,6 +164,19 @@ final class DeviceRemoteHost {
 
     // MARK: - Listener
 
+    private func announcementChanged(_ change: NWListener.ServiceRegistrationChange) {
+        hiddenCheck?.cancel()
+        switch change {
+        case .add(let endpoint):
+            isHidden = false
+            announcedEndpoint = endpoint
+        case .remove:
+            isHidden = true
+            announcedEndpoint = nil
+        @unknown default: break
+        }
+    }
+
     private func listenerChanged(_ newState: NWListener.State) {
         switch newState {
         case .ready:
@@ -150,6 +187,8 @@ final class DeviceRemoteHost {
             state = .failed(error.localizedDescription)
             listener?.cancel()
             listener = nil
+            hiddenCheck?.cancel()
+            isHidden = false
             let advertise = advertises
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 MainActor.assumeIsolated {
