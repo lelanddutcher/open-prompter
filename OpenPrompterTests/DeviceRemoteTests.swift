@@ -229,7 +229,10 @@ final class DeviceRemoteLoopbackTests: XCTestCase {
         raw.close()
     }
 
-    func testAtMostFourConnections() async throws {
+    /// Once four devices have greeted, a fifth does not get through the
+    /// handshake. Connections that have not greeted take no place; their own
+    /// limit is in DeviceRemoteGateTests.
+    func testAtMostFourPairedDevices() async throws {
         let (host, peer) = try await startHost(code: "666666")
         defer { host.stop() }
         var ready = 0
@@ -254,7 +257,7 @@ final class DeviceRemoteLoopbackTests: XCTestCase {
             if case .closed = event { fifthClosed = true }
         }
         _ = await waitUntil(3) { fifthReady || fifthClosed }
-        XCTAssertFalse(fifthReady, "a fifth connection must not be accepted")
+        XCTAssertFalse(fifthReady, "a fifth device must not be accepted while four are paired")
         XCTAssertEqual(host.controllers.count, 4, "the first four stay connected")
     }
 }
