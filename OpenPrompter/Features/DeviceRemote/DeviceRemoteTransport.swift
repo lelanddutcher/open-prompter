@@ -60,21 +60,79 @@ final class DeviceRemoteConnection {
         case closed(error: NWError?)
     }
 
-    let connection: NWConnection
+    private(set) var connection: NWConnection
+    /// Set on the controlling side; see `lookForRefusal`.
+    private var code: String?
+    private var addressProbe: NWConnection?
+    private var stallCheck: Task<Void, Never>?
     private var decoder = DeviceRemoteFrameDecoder()
     private var onEvent: ((Event) -> Void)?
     private var isClosed = false
 
+    /// An incoming connection.
     init(_ connection: NWConnection) {
         self.connection = connection
     }
 
+    /// Controller side: connect to a prompter with its pairing code.
+    init(to endpoint: NWEndpoint, code: String) {
+        self.connection = NWConnection(to: endpoint, using: .deviceRemote(code: code))
+        self.code = code
+    }
+
     func start(onEvent: @escaping (Event) -> Void) {
         self.onEvent = onEvent
-        connection.stateUpdateHandler = { [weak self] state in
-            MainActor.assumeIsolated { self?.handle(state) }
+        run(connection)
+        if code != nil, case .service = connection.endpoint {
+            stallCheck = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { self?.lookForRefusal() }
+            }
+        }
+    }
+
+    private func run(_ connection: NWConnection) {
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            MainActor.assumeIsolated {
+                guard let self, let connection, connection === self.connection else { return }
+                self.handle(state)
+            }
         }
         connection.start(queue: .main)
+    }
+
+    /// A connection to a Bonjour name tries every address behind it. When
+    /// the prompter refuses the key on each of them (a wrong code), it goes
+    /// on waiting for more addresses and never reports the refusal, so the
+    /// controller said "Connecting…" for ever. A connection to one address
+    /// does report it. So when connecting takes long, find an address that
+    /// answers and connect to that one.
+    private func lookForRefusal() {
+        guard !isClosed, let code else { return }
+        let parameters = NWParameters.tcp
+        parameters.includePeerToPeer = true
+        let probe = NWConnection(to: connection.endpoint, using: parameters)
+        addressProbe = probe
+        probe.stateUpdateHandler = { [weak self, weak probe] state in
+            MainActor.assumeIsolated {
+                guard let self, let probe, probe === self.addressProbe, case .ready = state else { return }
+                let address = probe.currentPath?.remoteEndpoint
+                self.stopLooking()
+                guard let address else { return }
+                let refused = self.connection
+                self.connection = NWConnection(to: address, using: .deviceRemote(code: code))
+                refused.cancel()
+                self.run(self.connection)
+            }
+        }
+        probe.start(queue: .main)
+    }
+
+    private func stopLooking() {
+        stallCheck?.cancel()
+        stallCheck = nil
+        addressProbe?.cancel()
+        addressProbe = nil
     }
 
     func send(_ message: DeviceRemoteMessage) {
@@ -92,12 +150,14 @@ final class DeviceRemoteConnection {
 
     func close() {
         guard !isClosed else { return }
+        stopLooking()
         connection.cancel()
     }
 
     private func handle(_ state: NWConnection.State) {
         switch state {
         case .ready:
+            stopLooking()
             onEvent?(.ready)
             receive()
         case .failed(let error):
@@ -144,6 +204,7 @@ final class DeviceRemoteConnection {
     private func finish(error: NWError?) {
         guard !isClosed else { return }
         isClosed = true
+        stopLooking()
         connection.cancel()
         let handler = onEvent
         onEvent = nil
@@ -155,6 +216,11 @@ final class DeviceRemoteConnection {
 enum DeviceRemoteIdentity {
     @MainActor
     static var localName: String {
+        #if DEBUG
+        // `-deviceRemoteName "Demo Mac"`: a test finds its own prompter, not
+        // another one nearby, and its pictures show no real device name.
+        if let name = UserDefaults.standard.string(forKey: "deviceRemoteName") { return name }
+        #endif
         #if os(macOS)
         return Host.current().localizedName ?? "Mac"
         #else
