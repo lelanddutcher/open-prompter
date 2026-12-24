@@ -80,6 +80,28 @@ final class MarkdownCleanerTests: XCTestCase {
         XCTAssertFalse(parsed.bodyText.contains("| Shot |"))
     }
 
+    // MARK: - Links and HTML in a script
+
+    /// A script is text to read: a link keeps its words and loses its
+    /// address, HTML tags and images go.
+    func testLinksKeepTheirWordsAndInlineHTMLIsDropped() {
+        let parsed = MarkdownCleaner.clean(
+            text: "Read [the docs](https://example.com/page) <b>right</b> <img src=\"https://example.com/a.png\"> now ![photo](https://example.com/b.png)."
+        )
+        let shown = parsed.blocks.map(\.text).joined(separator: "\n")
+        for text in [parsed.bodyText, shown] {
+            for words in ["the docs", "right", "now"] { XCTAssertTrue(text.contains(words), "\(words) missing: \(text)") }
+            for gone in ["example.com", "<b>", "<img", "](", "photo"] { XCTAssertFalse(text.contains(gone), "\(gone) left: \(text)") }
+        }
+    }
+
+    /// Scripts are read from files, never from an address.
+    func testAWebAddressIsNotReadAsAScript() {
+        XCTAssertThrowsError(try FileCoordinatorReader.read(URL(string: "https://example.com/script.md")!)) { error in
+            guard case FileCoordinatorReader.Error.notAFile = error else { return XCTFail("\(error)") }
+        }
+    }
+
     // MARK: - Empty input
 
     func testEmptyInputReturnsEmptyParsedScript() {

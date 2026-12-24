@@ -25,6 +25,17 @@ import XCTest
 
 final class HotfixDefaultsTests: XCTestCase {
 
+    // MARK: - Device remote (opt-in)
+
+    /// A fresh install does not listen for other devices.
+    @MainActor
+    func test_deviceRemoteHost_isOffUntilTurnedOn() throws {
+        XCTAssertEqual(PrefKey.deviceRemoteHostEnabled.defaultValue as? Bool, false)
+        let host = DeviceRemoteHost(codeAccount: nil)
+        XCTAssertEqual(host.state, .off)
+        XCTAssertNil(host.port)
+    }
+
     // MARK: - Labs feature flags (2.0.1: graduated)
 
     func test_labsCameraStyle_registrationDefault_isTrue() {
